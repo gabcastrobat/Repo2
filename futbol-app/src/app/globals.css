@@ -1,0 +1,90 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-barlow), var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+
+  --color-bg: #0a0e13;
+  --color-surface: #11171f;
+  --color-surface-2: #18202b;
+  --color-surface-3: #212b38;
+  --color-line: #253041;
+  --color-text: #e9eef5;
+  --color-muted: #8b97a8;
+  --color-faint: #5d6a7c;
+
+  --color-accent: #c8f53c;
+  --color-accent-ink: #0d1400;
+  --color-live: #ff4d5e;
+  --color-home: #4cc9f0;
+  --color-away: #f7b32b;
+  --color-draw: #7c8797;
+  --color-win: #2fd36f;
+  --color-loss: #f2545b;
+  --color-value: #c8f53c;
+}
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body {
+  background: var(--color-bg);
+  color: var(--color-text);
+}
+
+body {
+  -webkit-tap-highlight-color: transparent;
+  font-feature-settings: "tnum" 1, "cv11" 1;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Punto pulsante de "en vivo" */
+@keyframes live-pulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-live) 70%, transparent); }
+  70% { box-shadow: 0 0 0 6px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+.live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: var(--color-live);
+  animation: live-pulse 1.6s infinite;
+}
+
+@keyframes shimmer {
+  100% { transform: translateX(100%); }
+}
+.skeleton {
+  position: relative;
+  overflow: hidden;
+  background: var(--color-surface-2);
+}
+.skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.04), transparent);
+  animation: shimmer 1.4s infinite;
+}
+
+/* Fondo de cancha sutil para cabeceras */
+.pitch-bg {
+  background:
+    radial-gradient(120% 80% at 50% -20%, color-mix(in srgb, var(--color-accent) 10%, transparent), transparent 60%),
+    repeating-linear-gradient(90deg, rgb(255 255 255 / 0.018) 0 48px, transparent 48px 96px),
+    var(--color-surface);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-dot, .skeleton::after { animation: none; }
+}
