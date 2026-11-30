@@ -2,6 +2,7 @@ import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
+import { ConfigError, MISSING_SECRET } from "./config";
 
 const COOKIE = "tribuna_session";
 const MAX_AGE = 60 * 60 * 24 * 30; // 30 días
@@ -16,7 +17,7 @@ function secret() {
   const s = process.env.AUTH_SECRET;
   if (!s) {
     if (process.env.NODE_ENV === "production") {
-      throw new Error("Falta AUTH_SECRET en las variables de entorno.");
+      throw new ConfigError(MISSING_SECRET);
     }
     return new TextEncoder().encode("dev-only-secret-cambialo-en-produccion");
   }
