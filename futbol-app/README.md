@@ -58,7 +58,9 @@ npm run build
 | `LIVE_CACHE_SECONDS` | opcional, segundos de caché de "en vivo" (por defecto 90) |
 | `ODDS_MAX_PAGES` | opcional, páginas de cuotas por día (por defecto 2) |
 
-Las tablas (`users`, `favorites`, `api_cache`) se crean solas en la primera petición. Si prefieres migraciones: `DATABASE_URL=... npm run db:push`.
+Las tablas (`users`, `favorites`, `api_cache`) se crean solas en la primera petición.
+
+**¿Algo falla?** Abre `https://<tu-app>.vercel.app/api/salud`: dice si la base de datos conecta, si hay `AUTH_SECRET` y qué falta configurar (nunca muestra valores). Las pantallas de login y registro también avisan si falta algo. Si prefieres migraciones: `DATABASE_URL=... npm run db:push`.
 
 ## Sobre los datos y Betplay
 

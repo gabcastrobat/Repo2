@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import type { NeonHttpDatabase } from "drizzle-orm/neon-http";
+import { ConfigError, MISSING_DB, databaseUrl } from "@/lib/config";
 import * as schema from "./schema";
 
 export type Db = NeonHttpDatabase<typeof schema>;
@@ -34,7 +35,7 @@ const DDL = [
 const globalForDb = globalThis as unknown as { __tribunaDb?: Promise<Db> };
 
 async function connect(): Promise<Db> {
-  const url = process.env.DATABASE_URL;
+  const url = databaseUrl();
   let db: Db;
 
   if (url) {
@@ -43,7 +44,7 @@ async function connect(): Promise<Db> {
     db = drizzle({ client: neon(url), schema });
   } else {
     if (process.env.VERCEL) {
-      throw new Error("Falta DATABASE_URL: configura la conexión de Neon en Vercel.");
+      throw new ConfigError(MISSING_DB);
     }
     // Desarrollo local sin Neon: Postgres embebido guardado en ./.pglite
     const { PGlite } = await import("@electric-sql/pglite");
