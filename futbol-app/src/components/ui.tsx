@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { isPlanError, planMessage } from "@/lib/football/provider";
 
 export function cx(...c: (string | false | null | undefined)[]) {
   return c.filter(Boolean).join(" ");
@@ -79,6 +80,14 @@ export function EmptyState({ title, children, icon }: { title: string; children?
 }
 
 export function ErrorNote({ error }: { error: unknown }) {
+  if (isPlanError(error)) {
+    return (
+      <div role="alert" className="rounded-2xl border border-away/40 bg-away/10 px-4 py-3 text-sm">
+        <p className="font-medium text-away">Tu plan de datos no incluye esto</p>
+        <p className="mt-1 text-muted">{planMessage(error)}</p>
+      </div>
+    );
+  }
   const msg = error instanceof Error ? error.message : String(error);
   return (
     <div role="alert" className="rounded-2xl border border-loss/40 bg-loss/10 px-4 py-3 text-sm">
@@ -86,6 +95,11 @@ export function ErrorNote({ error }: { error: unknown }) {
       <p className="mt-1 text-muted">{msg}</p>
     </div>
   );
+}
+
+export function SeasonNote({ text }: { text: string | null }) {
+  if (!text) return null;
+  return <p className="mb-4 rounded-xl border border-home/30 bg-home/10 px-3 py-2 text-xs text-home">{text}</p>;
 }
 
 export function Metric({ label, value, sub, tone }: { label: string; value: ReactNode; sub?: ReactNode; tone?: "accent" | "win" | "loss" }) {

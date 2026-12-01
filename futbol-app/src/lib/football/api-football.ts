@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { cached } from "./cache";
+import { cached, peek, put } from "./cache";
 import { LEAGUE_IDS, LEAGUES, currentSeason, leagueById } from "./leagues";
-import { type FootballProvider, ProviderError, type TeamSearchResult, phaseOf } from "./provider";
+import { type FootballProvider, PlanError, ProviderError, type TeamSearchResult, isPlanError, phaseOf } from "./provider";
 import type { BookmakerOdds, Match, MatchEvent, MatchOdds, Split, StandingRow, StatRow, TeamInfo } from "./types";
 
 /**
@@ -26,9 +26,17 @@ const TTL = {
   search: 24 * 60 * 60,
 };
 
+// Consultas que el plan rechazó: se recuerdan 6 h para no gastar la cuota diaria repitiéndolas.
+// La clave usa el endpoint y los NOMBRES de los parámetros (p. ej. todas las consultas "en vivo").
+const BLOCK_TTL = 6 * 60 * 60;
+const blockKey = (path: string, params: Record<string, unknown>) => `af:block:${path}:${Object.keys(params).sort().join(",")}`;
+
 async function api(path: string, params: Record<string, string | number>) {
   const key = process.env.API_FOOTBALL_KEY;
   if (!key) throw new ProviderError("Falta API_FOOTBALL_KEY");
+  const bk = blockKey(path, params);
+  const blocked = await peek<{ message: string; range?: [number, number] }>(bk);
+  if (blocked) throw new PlanError(blocked.message, blocked.range);
   const url = new URL(path, BASE);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, String(v));
 
@@ -37,8 +45,55 @@ async function api(path: string, params: Record<string, string | number>) {
   const json: any = await res.json();
   const errs = json.errors;
   const hasErr = errs && (Array.isArray(errs) ? errs.length > 0 : Object.keys(errs).length > 0);
-  if (hasErr) throw new ProviderError(`API-Football: ${Object.values(errs).join("; ")}`);
+  if (hasErr) {
+    const text = Object.values(errs).join("; ");
+    if (/plan/i.test(text)) {
+      const m = text.match(/from (\d{4}) to (\d{4})/);
+      const range: [number, number] | undefined = m ? [Number(m[1]), Number(m[2])] : undefined;
+      // Las consultas por temporada se resuelven con bySeason(); el resto se bloquea un rato.
+      if (!("season" in params)) await put(bk, { message: text, range }, BLOCK_TTL);
+      throw new PlanError(text, range);
+    }
+    throw new ProviderError(`API-Football: ${text}`);
+  }
   return json as { response: any[]; paging?: { current: number; total: number } };
+}
+
+// ---- Temporadas según el plan ----
+// El plan gratis solo da algunas temporadas. Cuando la API lo indica, se recuerda la última
+// permitida (en memoria y en Neon) para no gastar peticiones repitiendo el error.
+const PLAN_KEY = "af:plan:maxSeason";
+const PLAN_TTL = 24 * 60 * 60;
+const envMax = Number(process.env.API_FOOTBALL_MAX_SEASON) || null;
+const g = globalThis as unknown as { __tribunaPlanMax?: number | null };
+
+async function planMaxSeason(): Promise<number | null> {
+  if (envMax) return envMax;
+  if (g.__tribunaPlanMax) return g.__tribunaPlanMax;
+  const stored = await peek<number>(PLAN_KEY);
+  if (stored) g.__tribunaPlanMax = stored;
+  return stored ?? null;
+}
+
+/** Temporada que se mostrará en realidad (la pedida, o la última que permite el plan). */
+export async function effectiveSeason(wanted: number) {
+  const max = await planMaxSeason();
+  return max !== null ? Math.min(wanted, max) : wanted;
+}
+
+/** Ejecuta una consulta por temporada; si el plan no la permite, reintenta con la última permitida. */
+async function bySeason<T>(wanted: number, run: (season: number) => Promise<T>): Promise<T> {
+  const season = await effectiveSeason(wanted);
+  try {
+    return await run(season);
+  } catch (e) {
+    if (isPlanError(e) && e.range && season > e.range[1]) {
+      g.__tribunaPlanMax = e.range[1];
+      await put(PLAN_KEY, e.range[1], PLAN_TTL);
+      return run(e.range[1]);
+    }
+    throw e;
+  }
 }
 
 function mapFixture(f: any): Match {
@@ -220,8 +275,7 @@ export const apiFootball: FootballProvider = {
   standings(leagueId) {
     const league = leagueById(leagueId);
     if (!league) return Promise.resolve([]);
-    const season = currentSeason(league);
-    return cached(`af:std:${leagueId}:${season}`, TTL.standings, async () => {
+    return bySeason(currentSeason(league), (season) => cached(`af:std:${leagueId}:${season}`, TTL.standings, async () => {
       const r = await api("/standings", { league: leagueId, season });
       const groups: any[][] = r.response[0]?.league?.standings ?? [];
       return groups.flatMap((g) =>
@@ -240,16 +294,16 @@ export const apiFootball: FootballProvider = {
           }),
         ),
       );
-    });
+    }));
   },
 
   teamSeasonMatches(teamId, leagueId) {
     const league = leagueById(leagueId);
-    const season = league ? currentSeason(league) : new Date().getUTCFullYear();
-    return cached(`af:teamfx:${teamId}:${season}`, TTL.teamMatches, async () => {
+    const wanted = league ? currentSeason(league) : new Date().getUTCFullYear();
+    return bySeason(wanted, (season) => cached(`af:teamfx:${teamId}:${season}`, TTL.teamMatches, async () => {
       const r = await api("/fixtures", { team: teamId, season, timezone: TZ });
       return r.response.map(mapFixture).sort((a, b) => a.timestamp - b.timestamp);
-    });
+    }));
   },
 
   team(teamId) {
