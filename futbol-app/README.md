@@ -66,7 +66,7 @@ Las tablas (`users`, `favorites`, `api_cache`) se crean solas en la primera peti
 
 - Betplay **no ofrece una API pública**, así que las cuotas vienen de las casas que agrega API-Football. Son la referencia del mercado; la cuota exacta de Betplay puede variar unos centavos.
 - El plan gratis de API-Football da **100 peticiones al día**. Por eso todo pasa por una caché en Neon (`api_cache`): en vivo 90 s, tablas 6 h, equipos 7 días, etc. Con varios usuarios mirando partidos en vivo vas a necesitar un plan pago o subir `LIVE_CACHE_SECONDS`.
-- Revisa en tu dashboard de API-Football qué temporadas cubre tu plan: si una pestaña muestra un error que menciona el plan, viene de ahí.
+- **Plan gratis**: solo da temporadas pasadas (hoy, 2022–2024). La app lo detecta sola: Estadísticas, Reportes y Análisis usan la última temporada permitida (con un aviso), y En vivo / Partidos / Cuotas / Predicciones muestran que el plan no incluye partidos actuales. Cada bloqueo se recuerda 6 h para no gastar la cuota. Para datos de hoy y en vivo hace falta un plan pago. Puedes fijar la temporada con `API_FOOTBALL_MAX_SEASON`.
 - Las ligas seguidas están en `src/lib/football/leagues.ts` (Premier, LaLiga, Serie A, Bundesliga, Ligue 1, Portugal, Eredivisie, Champions, Europa League, Liga BetPlay, Liga MX, Argentina, Brasileirão, MLS, Chile, Ecuador, Perú, Libertadores, Sudamericana). Agrega o quita IDs ahí.
 
 ## Estructura

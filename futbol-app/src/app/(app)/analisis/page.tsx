@@ -5,12 +5,12 @@ import { FollowButton } from "@/components/client";
 import { IconAnalysis, IconChevron } from "@/components/icons";
 import { MatchStatus } from "@/components/match-row";
 import { TeamCrest } from "@/components/team-crest";
-import { Card, CardHeader, Chip, ChipRow, EmptyState, PageHeader, cx, num, pct, withParams } from "@/components/ui";
+import { Card, CardHeader, Chip, ChipRow, EmptyState, PageHeader, SeasonNote, cx, num, pct, withParams } from "@/components/ui";
 import { predictFromStandings } from "@/lib/analysis";
 import { type SP, readParams } from "@/lib/data";
 import { shortDate } from "@/lib/dates";
 import { getFavorites } from "@/lib/favorites";
-import { football } from "@/lib/football";
+import { football, seasonNotice } from "@/lib/football";
 import { leagueById } from "@/lib/football/leagues";
 import type { StandingRow } from "@/lib/football/types";
 import { expectedGoals, leagueBaseline, predict, strengthFromRow } from "@/lib/predict";
@@ -61,6 +61,7 @@ export default async function AnalysisPage({ searchParams }: { searchParams: SP 
     }),
   );
 
+  const notice = (await Promise.all(leagueIds.map(seasonNotice))).find(Boolean) ?? null;
   const ids = data.map((d) => d.fav.teamId);
   const aId = ids.includes(Number(sp.a)) ? Number(sp.a) : ids[0];
   const bId = ids.includes(Number(sp.b)) && Number(sp.b) !== aId ? Number(sp.b) : ids.find((x) => x !== aId);
@@ -70,6 +71,7 @@ export default async function AnalysisPage({ searchParams }: { searchParams: SP 
   return (
     <>
       <PageHeader title="Análisis" subtitle={`${favs.length} ${favs.length === 1 ? "equipo seguido" : "equipos seguidos"}`} />
+      <SeasonNote text={notice} />
 
       <div className="grid gap-4 lg:grid-cols-2">
         {data.map((d) => {

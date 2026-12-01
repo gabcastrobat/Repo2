@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { FormPills } from "@/components/charts";
 import { TeamCrest } from "@/components/team-crest";
-import { Card, CardHeader, Chip, ChipRow, EmptyState, ErrorNote, Metric, PageHeader, cx, num, pct } from "@/components/ui";
+import { Card, CardHeader, Chip, ChipRow, EmptyState, ErrorNote, Metric, PageHeader, SeasonNote, cx, num, pct } from "@/components/ui";
 import { type SP, readParams } from "@/lib/data";
-import { availableLeagues, football } from "@/lib/football";
+import { availableLeagues, football, seasonNotice } from "@/lib/football";
 import type { StandingRow } from "@/lib/football/types";
 import { leagueContext } from "@/lib/team-analytics";
 
@@ -27,6 +27,7 @@ export default async function StatsPage({ searchParams }: { searchParams: SP }) 
   } catch (e) {
     error = e;
   }
+  const notice = await seasonNotice(league.id);
   const ctx = leagueContext(rows);
   const groups = [...new Set(rows.map((r) => r.group ?? ""))];
   const pp = (r: StandingRow, s: "home" | "away") => (r[s].played ? (r[s].win * 3 + r[s].draw) / r[s].played : 0);
@@ -52,6 +53,7 @@ export default async function StatsPage({ searchParams }: { searchParams: SP }) 
         ))}
       </ChipRow>
 
+      <SeasonNote text={notice} />
       {error ? <ErrorNote error={error} /> : null}
       {!error && !rows.length && <EmptyState title="Sin tabla disponible">Esta competición aún no tiene clasificación para la temporada actual.</EmptyState>}
 

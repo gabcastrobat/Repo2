@@ -6,11 +6,11 @@ import { FollowButton } from "@/components/client";
 import { IconBack } from "@/components/icons";
 import { MatchRow } from "@/components/match-row";
 import { TeamCrest } from "@/components/team-crest";
-import { Card, CardHeader, EmptyState, Meter, Metric, num, pct } from "@/components/ui";
+import { Card, CardHeader, EmptyState, Meter, Metric, SeasonNote, num, pct } from "@/components/ui";
 import { predictFromStandings } from "@/lib/analysis";
 import { type SP, readParams } from "@/lib/data";
 import { getFavorites } from "@/lib/favorites";
-import { football } from "@/lib/football";
+import { football, seasonNotice } from "@/lib/football";
 import { leagueById } from "@/lib/football/leagues";
 import type { Split } from "@/lib/football/types";
 import { leagueContext, ratings, resultFor, teamAggregates, teamInsights } from "@/lib/team-analytics";
@@ -42,6 +42,7 @@ export default async function TeamReportPage({ params, searchParams }: { params:
     football().standings(leagueId).catch(() => []),
     getFavorites(user.id).catch(() => []),
   ]);
+  const notice = await seasonNotice(leagueId);
   const agg = teamAggregates(teamId, matches);
   const ctx = leagueContext(rows);
   const rt = ratings(agg, ctx);
@@ -57,6 +58,7 @@ export default async function TeamReportPage({ params, searchParams }: { params:
         <IconBack className="size-4" /> Reportes
       </Link>
 
+      <SeasonNote text={notice} />
       <Card className="pitch-bg mb-4 p-4">
         <div className="flex items-center gap-4">
           <TeamCrest name={team.name} logo={team.logo} size={64} />
