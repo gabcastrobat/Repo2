@@ -1,7 +1,8 @@
+import { altitudeOf } from "./context";
 import { football } from "./football";
-import { domesticLeagues, leagueById } from "./football/leagues";
+import { domesticLeagues, leagueById, leaguesByRegion } from "./football/leagues";
 import type { LeagueInfo, Match, MatchDetail, MatchOdds, StandingRow, StatRow } from "./football/types";
-import { marketView } from "./markets";
+import { marketView, movement } from "./markets";
 import {
   DEFAULT_BASE,
   type LeagueBaseline,
@@ -18,7 +19,10 @@ import {
 } from "./predict";
 
 export interface MatchPrediction {
+  /** pronóstico final (modelo combinado con el mercado si hay cuotas pre-partido) */
   prediction: Prediction;
+  /** el modelo estadístico solo, sin el mercado */
+  model: Prediction;
   homeRow?: StandingRow;
   awayRow?: StandingRow;
   /** Por qué el modelo ve el partido así, en lenguaje natural. */
@@ -45,9 +49,14 @@ export function liveStateOf(match: Match, stats: StatRow[] = []): LiveState | nu
   if (match.status.phase !== "live") return null;
   const minute = match.status.short === "HT" ? 45 : (match.status.elapsed ?? 0);
   const red = stat(stats, "Red Cards");
-  let momentum = momentumFrom(stats);
-  if (red) momentum += 0.35 * (red.away - red.home); // jugar con uno más pesa
-  return { home: match.goals.home ?? 0, away: match.goals.away ?? 0, minute, momentum };
+  return {
+    home: match.goals.home ?? 0,
+    away: match.goals.away ?? 0,
+    minute,
+    momentum: momentumFrom(stats),
+    redHome: red?.home ?? 0,
+    redAway: red?.away ?? 0,
+  };
 }
 
 // ---------- ratings por liga (con memo corto: el cálculo es barato pero se repite mucho) ----------
@@ -57,6 +66,8 @@ export interface LeagueModel {
   base: LeagueBaseline;
   teams: Map<number, TeamRating>;
   rows: StandingRow[];
+  /** partidos terminados usados para el modelo (también sirven para calcular días de descanso) */
+  results: Match[];
 }
 
 const memo = new Map<number, { at: number; p: Promise<LeagueModel> }>();
@@ -73,10 +84,10 @@ export function leagueModel(leagueId: number): Promise<LeagueModel> | null {
       football().standings(leagueId).catch(() => [] as StandingRow[]),
     ]);
     const fit = ratingsFromResults(results, league.level);
-    if (fit.teams.size) return { league, base: fit.base, teams: fit.teams, rows };
+    if (fit.teams.size) return { league, base: fit.base, teams: fit.teams, rows, results };
     // sin resultados (p. ej. plan de la API): desde la tabla
     const base = leagueBaseline(rows);
-    return { league, base, rows, teams: new Map(rows.map((r) => [r.team.id, ratingFromRow(r, base, league.level)])) };
+    return { league, base, rows, results, teams: new Map(rows.map((r) => [r.team.id, ratingFromRow(r, base, league.level)])) };
   })();
   memo.set(leagueId, { at: Date.now(), p });
   p.catch(() => memo.delete(leagueId));
@@ -132,6 +143,8 @@ export interface PredictInput {
   stats?: StatRow[];
   /** Cuotas del partido: si hay 1X2 pre-partido, se combinan con el modelo. */
   odds?: MatchOdds | null;
+  /** días de descanso de cada equipo antes del partido (si se conocen) */
+  rest?: { home: number | null; away: number | null };
 }
 
 /** Predicción + explicación a partir de ratings ya calculados. */
@@ -144,9 +157,11 @@ export function buildPrediction(input: PredictInput): MatchPrediction {
     live: liveStateOf(match, input.stats ?? []),
     sample: Math.min(home.played, away.played),
     uncertainty: (unknown ? 0.6 : 0) + (cross ? 0.3 : 0),
+    rho: base.rho,
   };
   const market = opts.live ? null : marketView(input.odds);
-  const prediction = market ? blendWithMarket(lambda, market, opts) : predict(lambda, opts);
+  const model = predict(lambda, opts);
+  const prediction = market ? blendWithMarket(lambda, market, opts, undefined, model) : model;
 
   const keys: string[] = [];
   const hn = match.home.name, an = match.away.name;
@@ -166,6 +181,33 @@ export function buildPrediction(input: PredictInput): MatchPrediction {
     const gap = Math.max(Math.abs(b.market.home - b.model.home), Math.abs(b.market.away - b.model.away));
     if (gap >= 0.15) keys.push("Modelo y mercado difieren mucho: suele haber algo que los resultados no muestran (plantilla, lesiones, rotaciones, motivación). Cautela con este partido.");
   }
+  const mv = prediction.live ? null : movement(input.odds);
+  if (mv) {
+    const sides = [
+      { n: hn, d: mv.home, o: mv.open.home, c: mv.now.home },
+      { n: "el empate", d: mv.draw, o: mv.open.draw, c: mv.now.draw },
+      { n: an, d: mv.away, o: mv.open.away, c: mv.now.away },
+    ].sort((x, y) => Math.abs(y.d) - Math.abs(x.d));
+    const top = sides[0];
+    if (Math.abs(top.d) >= 0.03) {
+      keys.push(
+        `Movimiento del mercado: ${top.n} pasó de ${pctTxt(top.o)} a ${pctTxt(top.c)} desde la apertura. ` +
+          (top.d > 0 ? "El dinero entró a su favor: suele reflejar información nueva (alineaciones, bajas)." : "El mercado se alejó: alguien sabe algo que la tabla no muestra."),
+      );
+    }
+  }
+  const rest = input.rest;
+  if (!prediction.live && rest && rest.home !== null && rest.away !== null) {
+    const [rh, ra] = [Math.round(rest.home), Math.round(rest.away)];
+    if (Math.min(rh, ra) <= 3 && Math.abs(rh - ra) >= 2) {
+      const [tired, fresh, td, fd] = rh < ra ? [hn, an, rh, ra] : [an, hn, ra, rh];
+      keys.push(`Descanso: ${tired} llega con ${td} ${td === 1 ? "día" : "días"} desde su último partido y ${fresh} con ${fd}. Calendario cargado = posibles rotaciones (no se suma al modelo).`);
+    }
+  }
+  const alt = altitudeOf(match.venue);
+  if (alt && !prediction.live) {
+    keys.push(`Se juega en altura (~${alt.meters.toLocaleString("es-CO")} m, ${alt.city}): históricamente pesa contra visitantes que vienen del llano. Dato informativo, no se suma al modelo.`);
+  }
 
   const notes: string[] = [];
   if (!home.known || !away.known) {
@@ -175,7 +217,7 @@ export function buildPrediction(input: PredictInput): MatchPrediction {
   if (cross) notes.push("Cruce entre ligas: la comparación de nivel es una estimación (coeficientes de liga), la confianza baja.");
   if (prediction.live) notes.push("Predicción en vivo: proyecta solo el tiempo restante sobre el marcador actual.");
   if (!prediction.blend && !prediction.live) notes.push("Sin cuotas para este partido: probabilidades solo del modelo estadístico.");
-  return { prediction, homeRow, awayRow, keys, notes };
+  return { prediction, model, homeRow, awayRow, keys, notes };
 }
 
 /** Predicción usando solo la tabla de la competición (sin llamadas extra). */
@@ -189,9 +231,23 @@ export function predictFromStandings(match: Match, rows: StandingRow[], stats: S
 }
 
 /** Predicción completa: ratings por resultados y, en copas, la liga doméstica de cada equipo. */
-export async function predictMatch(match: Match, detail?: MatchDetail | null, odds?: MatchOdds | null): Promise<MatchPrediction> {
+/** Días desde el último partido de cada equipo (liga y copas que sigue la app). */
+async function restDays(match: Match): Promise<{ home: number | null; away: number | null } | undefined> {
+  if (match.status.phase !== "upcoming") return undefined;
+  const region = leagueById(match.league.id)?.region;
+  const models = await Promise.all(leaguesByRegion(region).map((l) => leagueModel(l.id)?.catch(() => null) ?? null));
+  const last = (id: number) => {
+    let t = 0;
+    for (const m of models) for (const g of m?.results ?? []) if ((g.home.id === id || g.away.id === id) && g.timestamp < match.timestamp && g.timestamp > t) t = g.timestamp;
+    return t ? (match.timestamp - t) / 86400 : null;
+  };
+  return { home: last(match.home.id), away: last(match.away.id) };
+}
+
+export async function predictMatch(match: Match, detail?: MatchDetail | null, odds?: MatchOdds | null, opts: { rest?: boolean } = {}): Promise<MatchPrediction> {
   const comp = leagueById(match.league.id);
   const stats = detail?.stats ?? [];
+  const restP = opts.rest ? restDays(match).catch(() => undefined) : Promise.resolve(undefined);
   const compModel = comp ? await leagueModel(comp.id)?.catch(() => null) : null;
   const rows = compModel?.rows ?? [];
   const homeRow = rows.find((r) => r.team.id === match.home.id);
@@ -200,7 +256,7 @@ export async function predictMatch(match: Match, detail?: MatchDetail | null, od
   if (comp && !comp.cup && compModel) {
     const home = compModel.teams.get(match.home.id) ?? unknownRating(comp.level);
     const away = compModel.teams.get(match.away.id) ?? unknownRating(comp.level);
-    return buildPrediction({ match, home, away, base: compModel.base, homeRow, awayRow, homeLeague: comp, awayLeague: comp, stats, odds });
+    return buildPrediction({ match, home, away, base: compModel.base, homeRow, awayRow, homeLeague: comp, awayLeague: comp, stats, odds, rest: await restP });
   }
 
   // copa o competición desconocida: cada equipo con su liga doméstica
@@ -211,8 +267,9 @@ export async function predictMatch(match: Match, detail?: MatchDetail | null, od
   const home = h2?.rating ?? unknownRating(fallbackLevel);
   const away = a2?.rating ?? unknownRating(fallbackLevel);
   const bases = [h2?.model.base, a2?.model.base].filter(Boolean) as LeagueBaseline[];
-  const base = bases.length
-    ? { homeGoals: bases.reduce((s, b) => s + b.homeGoals, 0) / bases.length, awayGoals: bases.reduce((s, b) => s + b.awayGoals, 0) / bases.length }
+  const avg = (f: (b: LeagueBaseline) => number) => bases.reduce((s, b) => s + f(b), 0) / bases.length;
+  const base: LeagueBaseline = bases.length
+    ? { homeGoals: avg((b) => b.homeGoals), awayGoals: avg((b) => b.awayGoals), rho: avg((b) => b.rho ?? -0.08) }
     : DEFAULT_BASE;
   return buildPrediction({
     match,
@@ -225,5 +282,6 @@ export async function predictMatch(match: Match, detail?: MatchDetail | null, od
     awayLeague: a2?.model.league,
     stats,
     odds,
+    rest: await restP,
   });
 }

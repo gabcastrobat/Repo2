@@ -31,6 +31,9 @@ export const IconAnalysis = ({ className }: P) => (
 export const IconSpark = ({ className }: P) => (
   <svg {...base(className)}><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1" /><circle cx="12" cy="12" r="2.6" /></svg>
 );
+export const IconTarget = ({ className }: P) => (
+  <svg {...base(className)}><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="4.5" /><circle cx="12" cy="12" r="0.8" fill="currentColor" /></svg>
+);
 export const IconStar = ({ className, filled }: P & { filled?: boolean }) => (
   <svg {...base(className)} fill={filled ? "currentColor" : "none"}><path d="m12 3.6 2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8L12 3.6Z" /></svg>
 );

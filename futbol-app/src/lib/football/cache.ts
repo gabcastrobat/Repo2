@@ -5,6 +5,20 @@ type Entry = { data: unknown; expiresAt: number };
 const g = globalThis as unknown as { __tribunaCache?: Map<string, Entry> };
 const memory = (g.__tribunaCache ??= new Map());
 const inflight = new Map<string, Promise<unknown>>();
+const MAX_ENTRIES = 1500;
+
+/** Guarda en memoria sin crecer sin límite: si se pasa, borra vencidos y luego los más viejos. */
+function remember(key: string, entry: Entry) {
+  memory.delete(key); // reinsertar al final (orden = antigüedad de escritura)
+  memory.set(key, entry);
+  if (memory.size <= MAX_ENTRIES) return;
+  const now = Date.now();
+  for (const [k, e] of memory) if (e.expiresAt <= now) memory.delete(k);
+  for (const k of memory.keys()) {
+    if (memory.size <= MAX_ENTRIES * 0.8) break;
+    memory.delete(k);
+  }
+}
 
 /** Lee un valor guardado (memoria o Neon) sin llamar a la API. */
 export async function peek<T>(key: string): Promise<T | undefined> {
@@ -14,7 +28,7 @@ export async function peek<T>(key: string): Promise<T | undefined> {
     const db = await getDb();
     const [row] = await db.select().from(schema.apiCache).where(sql`${schema.apiCache.key} = ${key}`);
     if (row && new Date(row.expiresAt).getTime() > Date.now()) {
-      memory.set(key, { data: row.data, expiresAt: new Date(row.expiresAt).getTime() });
+      remember(key, { data: row.data, expiresAt: new Date(row.expiresAt).getTime() });
       return row.data as T;
     }
   } catch {
@@ -26,7 +40,7 @@ export async function peek<T>(key: string): Promise<T | undefined> {
 /** Guarda un valor en memoria y en Neon. */
 export async function put(key: string, data: unknown, ttlSeconds: number) {
   const expiresAt = Date.now() + ttlSeconds * 1000;
-  memory.set(key, { data, expiresAt });
+  remember(key, { data, expiresAt });
   try {
     const db = await getDb();
     await db
@@ -41,8 +55,9 @@ export async function put(key: string, data: unknown, ttlSeconds: number) {
 /**
  * Caché en dos niveles (memoria del servidor + tabla api_cache en Neon).
  * Si la API falla, devuelve el último valor guardado aunque esté vencido.
+ * `ttlSeconds` puede depender del dato (p. ej. un partido en vivo vence antes que uno por jugar).
  */
-export async function cached<T>(key: string, ttlSeconds: number, fetcher: () => Promise<T>): Promise<T> {
+export async function cached<T>(key: string, ttlSeconds: number | ((data: T) => number), fetcher: () => Promise<T>): Promise<T> {
   const now = Date.now();
   const mem = memory.get(key);
   if (mem && mem.expiresAt > now) return mem.data as T;
@@ -56,7 +71,7 @@ export async function cached<T>(key: string, ttlSeconds: number, fetcher: () => 
     if (row) {
       const entry = { data: row.data, expiresAt: new Date(row.expiresAt).getTime() };
       if (entry.expiresAt > now) {
-        memory.set(key, entry);
+        remember(key, entry);
         return entry.data as T;
       }
       stale = entry;
@@ -71,8 +86,9 @@ export async function cached<T>(key: string, ttlSeconds: number, fetcher: () => 
   const p = (async () => {
     try {
       const data = await fetcher();
-      const expiresAt = Date.now() + ttlSeconds * 1000;
-      memory.set(key, { data, expiresAt });
+      const ttl = typeof ttlSeconds === "function" ? ttlSeconds(data) : ttlSeconds;
+      const expiresAt = Date.now() + ttl * 1000;
+      remember(key, { data, expiresAt });
       try {
         const db = await getDb();
         await db

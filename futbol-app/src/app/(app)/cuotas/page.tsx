@@ -9,7 +9,7 @@ import { LEAGUE_ORDER, type SP, dateOptions, dateParam, filterRegion, prediction
 import { football } from "@/lib/football";
 import { leagueById } from "@/lib/football/leagues";
 import type { Match, MatchOdds } from "@/lib/football/types";
-import { type SelectionKey, bestOdds, margin1x2, modelProbability } from "@/lib/markets";
+import { type SelectionKey, bestOdds, isPriceValue, isValue, margin1x2, rankPicks } from "@/lib/markets";
 
 export const metadata: Metadata = { title: "Cuotas" };
 
@@ -38,7 +38,7 @@ export default async function OddsPage({ searchParams }: { searchParams: SP }) {
   }
   const oddsById = new Map(odds.map((o) => [o.fixtureId, o]));
   const withOdds = matches.filter((m) => oddsById.has(m.id));
-  const { predictions } = await predictionsFor(withOdds, odds);
+  const { predictions } = await predictionsFor(withOdds, odds, { track: true });
 
   const byLeague = new Map<number, Match[]>();
   for (const m of withOdds) byLeague.set(m.league.id, [...(byLeague.get(m.league.id) ?? []), m]);
@@ -82,8 +82,10 @@ export default async function OddsPage({ searchParams }: { searchParams: SP }) {
             <div className="divide-y divide-line/50">
               {list.map((m) => {
                 const best = bestOdds(oddsById.get(m.id));
-                const p = predictions.get(m.id)?.prediction;
+                const mp = predictions.get(m.id);
+                const picks = mp ? new Map(rankPicks(mp.prediction, oddsById.get(m.id), mp.model).map((pk) => [pk.key, pk])) : null;
                 const mg = margin1x2(best);
+                const books = oddsById.get(m.id)?.bookmakers.length ?? 0;
                 return (
                   <Link key={m.id} href={`/partido/${m.id}?tab=cuotas`} className="flex items-center gap-3 px-4 py-3 hover:bg-surface-2">
                     <div className="w-11 shrink-0 text-center"><MatchStatus match={m} /></div>
@@ -94,14 +96,18 @@ export default async function OddsPage({ searchParams }: { searchParams: SP }) {
                           <span className="truncate text-sm">{t.name}</span>
                         </div>
                       ))}
-                      {market.id === "1x2" && mg !== null && <p className="truncate text-[10px] text-faint">Margen casa {num(mg * 100, 1)}%</p>}
+                      {market.id === "1x2" && mg !== null && (
+                        <p className="truncate text-[10px] text-faint">
+                          Margen {num(mg * 100, 1)}% · {books} {books === 1 ? "casa" : "casas"}
+                        </p>
+                      )}
                     </div>
                     <div className={cx("grid shrink-0 gap-1.5", market.cols.length === 3 ? "grid-cols-3 w-[168px]" : "grid-cols-2 w-[114px]")}>
                       {market.cols.map((c) => {
                         const b = best[c.key];
-                        const prob = p ? modelProbability(p, c.key) : null;
-                        const edge = b && prob !== null ? prob * b.odd - 1 : null;
-                        const value = edge !== null && edge >= 0.05 && (prob ?? 0) >= 0.3;
+                        const pk = picks?.get(c.key);
+                        const prob = pk ? pk.prob : null;
+                        const value = !!pk && (isValue(pk) || isPriceValue(pk));
                         return (
                           <div key={c.key} className={cx("rounded-lg border py-1.5 text-center", value ? "border-value/60 bg-value/10" : "border-line bg-surface-2")}>
                             <p className={cx("font-display text-[17px] leading-tight font-bold", value && "text-value")}>{b ? num(b.odd, 2) : "–"}</p>
@@ -119,7 +125,8 @@ export default async function OddsPage({ searchParams }: { searchParams: SP }) {
       </div>
       {withOdds.length > 0 && (
         <p className="mt-4 text-xs text-faint">
-          Número grande = mejor cuota disponible. Pequeño = probabilidad del modelo. Recuadro lima = posible valor (ventaja ≥ 5%).
+          Número grande = mejor cuota disponible. Pequeño = probabilidad del pronóstico. Recuadro lima = posible valor (ventaja ≥ 5%) o una casa que paga ≥ 2% sobre el consenso.
+          Ambos marcan y doble oportunidad solo aparecen si alguna casa los publica (con ESPN: Bet365 en partidos por jugar).
         </p>
       )}
     </>

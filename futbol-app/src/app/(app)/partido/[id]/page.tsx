@@ -14,9 +14,9 @@ import { getFavorites } from "@/lib/favorites";
 import { football } from "@/lib/football";
 import type { MatchDetail, MatchOdds } from "@/lib/football/types";
 import { MARKET_LABELS, MARKET_PRIORITY, STAT_LABELS, STAT_ORDER, valueLabel } from "@/lib/labels";
-import { bestOdds, modelProbability, rankPicks, selectionOf } from "@/lib/markets";
+import { bestOdds, expectedValue, modelProbability, rankPicks, selectionOf } from "@/lib/markets";
 import { requireUser } from "@/lib/session";
-import { type SP, readParams } from "@/lib/data";
+import { type SP, readParams, trackLater } from "@/lib/data";
 
 type Params = Promise<{ id: string }>;
 const TABS = [
@@ -51,8 +51,9 @@ export default async function MatchPage({ params, searchParams }: { params: Para
     match.status.phase === "finished" ? Promise.resolve(null) : football().matchOdds(match).catch(() => null),
     getFavorites(user.id).catch(() => []),
   ]);
-  const analysis = await predictMatch(match, detail, odds);
-  const picks = rankPicks(analysis.prediction, odds);
+  const analysis = await predictMatch(match, detail, odds, { rest: true });
+  const picks = rankPicks(analysis.prediction, odds, analysis.model, { home: match.home.name, away: match.away.name });
+  trackLater([{ match, analysis, odds }]);
   const favIds = new Set(favs.map((f) => f.teamId));
   const live = match.status.phase === "live";
   const started = match.status.phase === "live" || match.status.phase === "finished";
@@ -124,7 +125,9 @@ export default async function MatchPage({ params, searchParams }: { params: Para
       <div className="mt-4">
         {tab === "resumen" && <Summary detail={detail} analysis={analysis} />}
         {tab === "estadisticas" && <Stats detail={detail} />}
-        {tab === "cuotas" && <Odds odds={odds} home={match.home.name} away={match.away.name} p={analysis.prediction} />}
+        {tab === "cuotas" && (
+          <Odds odds={odds ?? (match.status.phase === "finished" ? detail.closingOdds : null) ?? null} closing={!odds && match.status.phase === "finished"} home={match.home.name} away={match.away.name} p={analysis.prediction} />
+        )}
         {tab === "prediccion" && (
           <PredictionPanel p={analysis.prediction} homeName={match.home.name} awayName={match.away.name} picks={picks} notes={analysis.notes} keys={analysis.keys} />
         )}
@@ -266,11 +269,11 @@ function Stats({ detail }: { detail: MatchDetail }) {
   );
 }
 
-function Odds({ odds, home, away, p }: { odds: MatchOdds | null; home: string; away: string; p: Awaited<ReturnType<typeof predictMatch>>["prediction"] }) {
+function Odds({ odds, closing, home, away, p }: { odds: MatchOdds | null; closing?: boolean; home: string; away: string; p: Awaited<ReturnType<typeof predictMatch>>["prediction"] }) {
   if (!odds || !odds.bookmakers.length) {
     return (
       <EmptyState title="Sin cuotas publicadas">
-        Las casas suelen publicar cuotas entre 1 y 14 días antes del partido. En partidos terminados no se muestran.
+        Las casas suelen publicar cuotas entre 1 y 14 días antes del partido. En vivo solo se muestran si el mercado sigue abierto.
       </EmptyState>
     );
   }
@@ -285,17 +288,19 @@ function Odds({ odds, home, away, p }: { odds: MatchOdds | null; home: string; a
   return (
     <div className="space-y-3">
       <p className="text-xs text-muted">
-        {odds.live ? "Cuotas en vivo" : "Cuotas pre-partido"} de {odds.bookmakers.length} {odds.bookmakers.length === 1 ? "fuente" : "casas"}. Se resalta la mejor
-        cuota por selección; la cuota de Betplay puede variar.
+        {closing ? "Cuotas de cierre (las últimas antes del inicio)" : odds.live ? "Cuotas en vivo" : "Cuotas pre-partido"} de {odds.bookmakers.length}{" "}
+        {odds.bookmakers.length === 1 ? "fuente" : "casas"}. Se resalta la mejor cuota por selección; debajo, en gris, la de apertura si cambió. La cuota de Betplay puede variar.
       </p>
       {names.map((name, idx) => {
         const values = [...new Set(books.flatMap((b) => b.markets.find((m) => m.name === name)?.values.map((v) => v.label) ?? []))];
         if (!values.length) return null;
         const rows = values.map((label) => {
-          const prices = books.map((b) => b.markets.find((m) => m.name === name)?.values.find((v) => v.label === label)?.odd);
+          const vals = books.map((b) => b.markets.find((m) => m.name === name)?.values.find((v) => v.label === label));
+          const prices = vals.map((v) => v?.odd);
+          const opens = vals.map((v) => v?.open ?? null);
           const top = Math.max(...prices.filter((x): x is number => !!x));
           const key = selectionOf(name, label);
-          return { label, prices, top, model: key ? modelProbability(p, key) : null, best: key ? best[key] : undefined };
+          return { label, key, prices, opens, top, model: key ? modelProbability(p, key) : null, best: key ? best[key] : undefined };
         });
         return (
           <details key={name} open={idx < 4} className="group overflow-hidden rounded-2xl border border-line/70 bg-surface">
@@ -308,7 +313,7 @@ function Odds({ odds, home, away, p }: { odds: MatchOdds | null; home: string; a
                 <thead className="text-[11px] text-faint uppercase">
                   <tr>
                     <th className="sticky left-0 bg-surface px-4 py-2 text-left font-medium">Selección</th>
-                    <th className="px-2 py-2 text-right font-medium">Modelo</th>
+                    <th className="px-2 py-2 text-right font-medium">Pronóst.</th>
                     {books.map((b) => (
                       <th key={b.id} className="px-2 py-2 text-right font-medium whitespace-nowrap">{b.name}</th>
                     ))}
@@ -322,15 +327,22 @@ function Odds({ odds, home, away, p }: { odds: MatchOdds | null; home: string; a
                       {r.prices.map((x, i) => (
                         <td key={i} className="px-2 py-1.5 text-right tabular-nums">
                           {x ? (
-                            <span
-                              className={cx(
-                                "inline-block min-w-12 rounded-md px-1.5 py-1 font-semibold",
-                                x === r.top ? "bg-accent/15 text-accent" : "",
-                                r.model !== null && r.model * x - 1 >= 0.05 && "ring-1 ring-value/60",
+                            <>
+                              <span
+                                className={cx(
+                                  "inline-block min-w-12 rounded-md px-1.5 py-1 font-semibold",
+                                  x === r.top ? "bg-accent/15 text-accent" : "",
+                                  !closing && r.key && expectedValue(p, r.key, x) >= 0.05 && "ring-1 ring-value/60",
+                                )}
+                              >
+                                {num(x, 2)}
+                              </span>
+                              {r.opens[i] && Math.abs(r.opens[i]! - x) >= 0.01 && (
+                                <span className="block text-[10px] text-faint" title="Cuota de apertura">
+                                  abrió {num(r.opens[i]!, 2)} {r.opens[i]! > x ? "↓" : "↑"}
+                                </span>
                               )}
-                            >
-                              {num(x, 2)}
-                            </span>
+                            </>
                           ) : (
                             <span className="text-faint">–</span>
                           )}
@@ -344,7 +356,7 @@ function Odds({ odds, home, away, p }: { odds: MatchOdds | null; home: string; a
           </details>
         );
       })}
-      <p className="text-xs text-faint">Borde lima = la cuota supera en ≥5% el valor justo según el modelo.</p>
+      <p className="text-xs text-faint">Borde lima = la cuota supera en ≥5% el valor justo según el pronóstico (en hándicaps y líneas enteras se descuenta la devolución).</p>
     </div>
   );
 }

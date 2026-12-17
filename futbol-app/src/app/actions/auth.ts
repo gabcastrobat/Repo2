@@ -1,7 +1,7 @@
 "use server";
 
 import bcrypt from "bcryptjs";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
@@ -71,6 +71,32 @@ export async function register(_prev: AuthState, form: FormData): Promise<AuthSt
   redirect("/en-vivo"); // fuera del try: redirect() funciona lanzando una excepción
 }
 
+const MAX_FAILS = 8;
+const LOCK_MINUTES = 15;
+
+/** ¿Este correo superó los intentos fallidos? Devuelve los minutos que faltan, o 0. */
+async function lockedFor(db: Awaited<ReturnType<typeof getDb>>, key: string): Promise<number> {
+  const [row] = await db.select().from(schema.loginAttempts).where(eq(schema.loginAttempts.key, key));
+  if (!row || row.count < MAX_FAILS) return 0;
+  const left = new Date(row.resetAt).getTime() - Date.now();
+  return left > 0 ? Math.ceil(left / 60_000) : 0;
+}
+
+/** Suma un intento fallido (la ventana se reinicia si ya venció). */
+async function registerFail(db: Awaited<ReturnType<typeof getDb>>, key: string) {
+  const reset = new Date(Date.now() + LOCK_MINUTES * 60_000);
+  await db
+    .insert(schema.loginAttempts)
+    .values({ key, count: 1, resetAt: reset })
+    .onConflictDoUpdate({
+      target: schema.loginAttempts.key,
+      set: {
+        count: sql`CASE WHEN ${schema.loginAttempts.resetAt} < now() THEN 1 ELSE ${schema.loginAttempts.count} + 1 END`,
+        resetAt: sql`CASE WHEN ${schema.loginAttempts.resetAt} < now() THEN ${reset.toISOString()}::timestamptz ELSE ${schema.loginAttempts.resetAt} END`,
+      },
+    });
+}
+
 export async function login(_prev: AuthState, form: FormData): Promise<AuthState> {
   const raw = { email: form.get("email"), password: form.get("password") };
   const values = { email: String(raw.email ?? "") };
@@ -79,10 +105,17 @@ export async function login(_prev: AuthState, form: FormData): Promise<AuthState
 
   try {
     const db = await getDb();
+    const key = `email:${parsed.data.email}`;
+    const wait = await lockedFor(db, key);
+    if (wait) return { error: `Demasiados intentos fallidos. Espera ${wait} min y vuelve a intentar.`, values };
     const [user] = await db.select().from(schema.users).where(eq(schema.users.email, parsed.data.email));
     // Mismo mensaje para correo inexistente y contraseña incorrecta (no revela qué cuentas existen).
     const ok = user ? await bcrypt.compare(parsed.data.password, user.passwordHash) : false;
-    if (!user || !ok) return { error: "Correo o contraseña incorrectos", values };
+    if (!user || !ok) {
+      await registerFail(db, key);
+      return { error: "Correo o contraseña incorrectos", values };
+    }
+    await db.delete(schema.loginAttempts).where(eq(schema.loginAttempts.key, key));
 
     await createSession({ id: user.id, name: user.name, email: user.email });
   } catch (e) {

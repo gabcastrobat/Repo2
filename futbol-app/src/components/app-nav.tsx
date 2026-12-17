@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
-import { IconAnalysis, IconCalendar, IconLive, IconOdds, IconReport, IconSpark, IconStats } from "./icons";
+import { IconAnalysis, IconCalendar, IconLive, IconOdds, IconReport, IconSpark, IconStats, IconTarget } from "./icons";
 import { cx } from "./ui";
 
 export const NAV = [
@@ -14,6 +14,7 @@ export const NAV = [
   { href: "/reportes", label: "Reportes", Icon: IconReport, match: ["/reportes"] },
   { href: "/analisis", label: "Análisis", Icon: IconAnalysis, match: ["/analisis"] },
   { href: "/predicciones", label: "Predicciones", Icon: IconSpark, match: ["/predicciones"] },
+  { href: "/rendimiento", label: "Rendimiento", Icon: IconTarget, match: ["/rendimiento"] },
 ];
 
 function useActive() {
