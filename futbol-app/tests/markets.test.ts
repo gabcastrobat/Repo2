@@ -218,3 +218,44 @@ test("mezcla: usa el total del mercado aunque la línea sea 4.5", async () => {
   const target = 0.6 * 0.495 + 0.4 * over45(model);
   assert.ok(Math.abs(over45(b) - target) < 0.02, `over4.5 ${over45(b)} vs objetivo ${target}`);
 });
+
+// ---------- modelo vs mercado ----------
+import { blendWithMarket as blendMk } from "../src/lib/predict.ts";
+import { isValue as isValueMk, rankPicks as rankPicksMk } from "../src/lib/markets.ts";
+
+const oddsCityHull: MatchOdds = {
+  fixtureId: 9,
+  bookmakers: [
+    { id: 1, name: "A", markets: [
+      { id: 1, name: "Match Winner", values: [{ label: "Home", odd: 1.3 }, { label: "Draw", odd: 6.0 }, { label: "Away", odd: 9.5 }] },
+      { id: 12, name: "Double Chance", values: [{ label: "Draw/Away", odd: 3.75 }] },
+    ] },
+  ],
+};
+
+test("si el modelo contradice fuerte al mercado, no se marca valor ni stake", () => {
+  const market = { home: 0.75, draw: 0.15, away: 0.1, source: "A" };
+  const p = blendMk({ home: 1.4, away: 1.3 }, market); // la estadística sola ve un partido parejo
+  const picks = rankPicksMk(p, oddsCityHull);
+  const x2 = picks.find((pk) => pk.key === "X2")!;
+  assert.ok(x2.edge! > 0.05, `la ventaja bruta existe (${x2.edge})`);
+  assert.equal(x2.distrust, true);
+  assert.equal(isValueMk(x2), false);
+  assert.equal(x2.stake, 0);
+});
+
+test("si modelo y mercado coinciden, la ventaja sí cuenta", () => {
+  const market = { home: 0.5, draw: 0.27, away: 0.23, source: "A" };
+  const p = blendMk({ home: 1.6, away: 1.1 }, market);
+  const picks = rankPicksMk(p, { fixtureId: 1, bookmakers: [{ id: 1, name: "A", markets: [{ id: 1, name: "Match Winner", values: [{ label: "Home", odd: 2.3 }, { label: "Draw", odd: 3.6 }, { label: "Away", odd: 4.2 }] }] }] });
+  const home = picks.find((pk) => pk.key === "home")!;
+  assert.equal(home.distrust, undefined);
+  assert.equal(isValueMk(home), home.edge! >= 0.05 && home.prob >= 0.3);
+});
+
+test("la confianza baja cuando modelo y mercado chocan", () => {
+  const calm = blendMk({ home: 2.2, away: 0.7 }, { home: 0.68, draw: 0.19, away: 0.13, source: "A" });
+  const clash = blendMk({ home: 1.4, away: 1.3 }, { home: 0.75, draw: 0.15, away: 0.1, source: "A" });
+  assert.ok(clash.confidenceScore < calm.confidenceScore, `${clash.confidenceScore} < ${calm.confidenceScore}`);
+  assert.notEqual(clash.confidence, "alta");
+});
