@@ -50,7 +50,7 @@ export default async function PredictionsPage({ searchParams }: { searchParams: 
 
   return (
     <>
-      <PageHeader title="Predicciones" subtitle="Lo que sugieren los datos recolectados: forma, goles y rendimiento local/visitante." />
+      <PageHeader title="Predicciones" subtitle="Lo que sugieren los datos de la temporada actual: fuerza ajustada por rival, localía, nivel de liga y racha." />
 
       <ChipRow className="mb-2">
         {dateOptions(0, 3).map((d) => (
@@ -119,9 +119,10 @@ export default async function PredictionsPage({ searchParams }: { searchParams: 
 
       <Card className="mt-6 p-4 text-xs leading-relaxed text-muted">
         <p className="mb-1 font-semibold text-text">¿Cómo se calcula?</p>
-        Para cada equipo se mide su fuerza de ataque y de defensa como local y visitante frente al promedio de su liga (con ajuste por muestra pequeña y por la racha de
-        los últimos 5 partidos). Con eso se estiman los goles esperados y, con una distribución de Poisson, la probabilidad de cada marcador. En vivo, se proyecta solo el
-        tiempo restante sobre el marcador actual y se pondera el dominio (tiros a puerta, xG, expulsiones). Hay <b>valor</b> cuando la cuota paga más de lo que el modelo
+        Con los resultados de los últimos 12 meses (más peso a lo reciente) se calcula el ataque y la defensa de cada equipo <b>ajustados por el rival</b>: golear
+        al último vale menos que golear al líder. Con pocos partidos el rating se acerca a la media, los recién ascendidos arrancan un poco por debajo y, en copas,
+        se compara el nivel de cada liga. Con eso salen los goles esperados y, con Poisson (corrección Dixon-Coles), la probabilidad de cada marcador. En vivo se
+        proyecta solo el tiempo restante y se pondera el dominio (tiros a puerta, xG, expulsiones). Hay <b>valor</b> cuando la cuota paga más de lo que el modelo
         considera justo. Ningún modelo garantiza resultados.
       </Card>
     </>

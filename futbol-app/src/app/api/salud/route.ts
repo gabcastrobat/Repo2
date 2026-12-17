@@ -1,3 +1,4 @@
+import { SOURCE_LABEL, dataSource } from "@/lib/football";
 import { sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { configProblems, databaseUrl, rootMessage } from "@/lib/config";
@@ -26,7 +27,7 @@ export async function GET() {
       ok: problemas.length === 0,
       baseDeDatos: { configurada: !!databaseUrl() || !process.env.VERCEL, conecta: dbConecta },
       authSecret: !!process.env.AUTH_SECRET,
-      datosDeFutbol: process.env.API_FOOTBALL_KEY ? "API-Football" : "modo demostración",
+      datosDeFutbol: SOURCE_LABEL[dataSource()],
       problemas,
     },
     { status: problemas.length ? 503 : 200, headers: { "cache-control": "no-store" } },

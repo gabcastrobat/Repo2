@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { expectedGoals, formFactor, leagueBaseline, poisson, predict, strengthFromRow } from "../src/lib/predict.ts";
+import { expectedGoals, formFactor, leagueBaseline, poisson, predict, ratingsFromResults, strengthFromRow, unknownRating } from "../src/lib/predict.ts";
 import { bestOdds, isValue, rankPicks, selectionOf } from "../src/lib/markets.ts";
 import { teamAggregates } from "../src/lib/team-analytics.ts";
 import type { Match, MatchOdds, StandingRow } from "../src/lib/football/types.ts";
@@ -18,9 +18,9 @@ test("1X2 y over/under suman 1 y son coherentes", () => {
   close(p.home + p.draw + p.away, 1);
   assert.ok(p.home > p.away, "el local con más λ es favorito");
   assert.ok(p.over["1.5"] > p.over["2.5"] && p.over["2.5"] > p.over["3.5"]);
-  // P(0-0) = e^-λh · e^-λa
+  // Dixon-Coles: el 0-0 sale algo más probable que en un Poisson puro
   const zero = p.topScores.find((s) => s.home === 0 && s.away === 0);
-  if (zero) close(zero.p, Math.exp(-1.6) * Math.exp(-1.1), 1e-4);
+  if (zero) assert.ok(zero.p > Math.exp(-1.6) * Math.exp(-1.1));
 });
 
 test("en vivo: ir ganando 2-0 al 85' es casi seguro", () => {
@@ -30,10 +30,10 @@ test("en vivo: ir ganando 2-0 al 85' es casi seguro", () => {
   assert.equal(p.btts < 0.2, true);
 });
 
-test("forma: WWWWW sube, LLLLL baja", () => {
-  assert.ok(formFactor("WWWWW") > 1);
-  assert.ok(formFactor("LLLLL") < 1);
-  assert.equal(formFactor(null), 1);
+test("forma: WWWWW sube, LLLLL baja, y pesa poco", () => {
+  assert.ok(formFactor("WWWWW") > 0 && formFactor("WWWWW") < 0.06);
+  assert.ok(formFactor("LLLLL") < 0 && formFactor("LLLLL") > -0.06);
+  assert.equal(formFactor(null), 0);
 });
 
 const row = (id: number, hp: number, hgf: number, hga: number, ap: number, agf: number, aga: number): StandingRow => ({
@@ -93,4 +93,69 @@ test("agregados de equipo", () => {
   close(agg.over25Pct, 2 / 3);
   close(agg.cleanSheetPct, 1 / 3);
   assert.equal(agg.home.played, 2);
+});
+
+// ---------- realismo ----------
+
+const DAY = 86400;
+const NOW = Date.UTC(2026, 11, 17) / 1000;
+let nextId = 1;
+const game = (h: number, a: number, gh: number, ga: number, daysAgo: number): Match => ({
+  id: nextId++, date: new Date((NOW - daysAgo * DAY) * 1000).toISOString(), timestamp: NOW - daysAgo * DAY,
+  status: { short: "FT", long: "", phase: "finished", elapsed: 90 },
+  league: { id: 1, name: "L", country: "X", season: 2026 },
+  home: { id: h, name: `T${h}` }, away: { id: a, name: `T${a}` },
+  goals: { home: gh, away: ga },
+});
+
+/** Liga de 10 equipos a doble vuelta: el 1 es el mejor, el 10 el peor (marcadores deterministas). */
+function season(level = 0) {
+  const ms: Match[] = [];
+  let d = 200;
+  for (let h = 1; h <= 10; h++) {
+    for (let a = 1; a <= 10; a++) {
+      if (h === a) continue;
+      const diff = (a - h) / 3; // positivo si el local es mejor
+      const gh = Math.max(0, Math.round(1.4 + diff * 0.6 + ((h * 7 + a * 3) % 3 === 0 ? 1 : 0)));
+      const ga = Math.max(0, Math.round(1.1 - diff * 0.6 + ((h * 5 + a) % 4 === 0 ? 1 : 0)));
+      ms.push(game(h, a, gh, ga, (d -= 2)));
+    }
+  }
+  return ratingsFromResults(ms, level, NOW * 1000);
+}
+
+test("ratings: el mejor equipo de la tabla sale con mejor ataque y defensa", () => {
+  const { teams } = season();
+  assert.ok(teams.get(1)!.attack > teams.get(10)!.attack);
+  assert.ok(teams.get(1)!.defence < teams.get(10)!.defence);
+});
+
+test("un equipo que viene perdiendo NO es favorito claro contra el líder, ni de local", () => {
+  const { base, teams } = season();
+  const weak = { ...teams.get(10)!, form: formFactor("LLLLD") };
+  const p = predict(expectedGoals(weak, teams.get(1)!, base));
+  assert.ok(p.home < 0.3, `P(colista gana)=${p.home}`);
+  assert.ok(p.away > 0.45, `P(líder gana)=${p.away}`);
+});
+
+test("cruce entre ligas: un grande de Europa contra un equipo flojo de Colombia", () => {
+  const eu = season(-0.22); // Ligue 1
+  const co = season(-0.62); // Liga BetPlay
+  const psg = eu.teams.get(1)!;
+  const millos = { ...co.teams.get(8)!, form: formFactor("LLDLL") };
+  const p = predict(expectedGoals(millos, psg, co.base)); // aunque el colombiano sea local
+  assert.ok(p.away > 0.7, `P(grande)=${p.away}`);
+  assert.ok(p.home < 0.12, `P(colombiano)=${p.home}`);
+});
+
+test("muestra pequeña: 2 goleadas no convierten a nadie en favorito al 80%", () => {
+  const ms = [game(1, 2, 5, 0, 10), game(3, 1, 0, 4, 5), ...Array.from({ length: 12 }, (_, i) => game(4 + (i % 4), 8 + (i % 3), 1, 1, 30 + i))];
+  const { base, teams } = ratingsFromResults(ms, 0, NOW * 1000);
+  const p = predict(expectedGoals(teams.get(1)!, unknownRating(0), base));
+  assert.ok(p.home < 0.75, `P=${p.home}`);
+});
+
+test("equipos parejos: el empate ronda 25-30%", () => {
+  const p = predict({ home: 1.35, away: 1.15 });
+  assert.ok(p.draw > 0.25 && p.draw < 0.32, `empate=${p.draw}`);
 });

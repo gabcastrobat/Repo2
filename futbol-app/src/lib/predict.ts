@@ -1,11 +1,16 @@
-import type { StandingRow } from "./football/types";
+import type { Match, StandingRow } from "./football/types";
 
 /**
- * Modelo de predicción tipo Poisson (Maher / Dixon-Coles simplificado).
- *  1. Fuerza de ataque y defensa de cada equipo, separada local/visitante, relativa al promedio de la liga.
- *  2. Goles esperados (λ) de cada equipo para este partido.
- *  3. Matriz de marcadores → 1X2, over/under, ambos marcan, marcadores exactos.
- *  4. En vivo: solo se proyecta el tiempo que falta y se suma al marcador actual.
+ * Modelo de predicción (Poisson con ratings ajustados por rival, estilo Maher / Dixon-Coles).
+ *
+ *  1. Rating de cada equipo a partir de sus resultados de los últimos ~12 meses en su liga:
+ *     ataque y defensa en escala logarítmica, AJUSTADOS POR EL RIVAL (golear al colista vale menos
+ *     que golear al líder), con más peso a lo reciente (vida media de 120 días) y encogidos hacia
+ *     la media cuando hay pocos partidos. Sin datos de resultados, se usa la tabla.
+ *  2. Nivel de liga (leagues.ts) para comparar equipos de ligas distintas (copas, amistosos).
+ *  3. Goles esperados (λ) = media de la liga × ataque × defensa rival × localía × nivel × racha.
+ *  4. Matriz de marcadores (con corrección Dixon-Coles para 0-0, 1-0, 0-1, 1-1) → 1X2, goles, ambos marcan.
+ *  5. En vivo: solo se proyecta el tiempo que falta y se suma al marcador actual.
  */
 
 export interface LeagueBaseline {
@@ -13,17 +18,32 @@ export interface LeagueBaseline {
   awayGoals: number;
 }
 
-export interface TeamStrength {
-  attackHome: number;
-  defenceHome: number; // >1 = concede más que la media
-  attackAway: number;
-  defenceAway: number;
+export interface TeamRating {
+  /** log: >0 marca más que la media de su liga */
+  attack: number;
+  /** log: >0 recibe MÁS que la media (peor defensa) */
+  defence: number;
+  /** nivel de su liga (log, Premier = 0) */
+  level: number;
+  /** partidos efectivos en la muestra (ponderados por antigüedad) */
   played: number;
-  form: number; // factor multiplicativo por racha (≈0.94–1.06)
+  /** ajuste log por racha de los últimos 5 (≈ ±0.04) */
+  form: number;
+  /** últimos resultados, el más reciente al final */
+  last: string;
+  known: boolean;
 }
 
-const DEFAULT_BASE: LeagueBaseline = { homeGoals: 1.5, awayGoals: 1.2 };
-const SHRINK = 4; // partidos "virtuales" de promedio de liga para muestras pequeñas
+export const DEFAULT_BASE: LeagueBaseline = { homeGoals: 1.45, awayGoals: 1.15 };
+const PRIOR_GOALS = 8; // goles "virtuales" en la media de la liga: encoge muestras pequeñas (calibrado contra cuotas reales)
+const PROMOTED_PRIOR = 0.15; // recién ascendidos: arrancan ~15% peor en ataque y defensa
+const HALF_LIFE_DAYS = 120;
+const FORM_WEIGHT = 0.025;
+const DC_RHO = -0.08; // corrección de marcadores bajos (más empates 0-0 y 1-1, realista)
+
+export function unknownRating(level: number): TeamRating {
+  return { attack: 0, defence: 0, level, played: 0, form: 0, last: "", known: false };
+}
 
 export function leagueBaseline(rows: StandingRow[]): LeagueBaseline {
   let hp = 0, hg = 0, ap = 0, ag = 0;
@@ -37,37 +57,138 @@ export function leagueBaseline(rows: StandingRow[]): LeagueBaseline {
   return { homeGoals: hg / hp, awayGoals: ag / ap };
 }
 
-/** Factor de forma a partir de "WWDLW". */
+/** Ajuste por racha a partir de "WWDLW" (orden cronológico: el más reciente al final). */
 export function formFactor(form?: string | null): number {
-  if (!form) return 1;
-  const last = form.slice(-5).toUpperCase().split("");
-  if (!last.length) return 1;
-  const pts = last.reduce((s, c) => s + (c === "W" ? 3 : c === "D" ? 1 : 0), 0) / last.length;
-  return 1 + (pts - 1.4) * 0.04;
+  if (!form) return 0;
+  const last = form.slice(-5).toUpperCase().split("").filter((c) => "WDL".includes(c));
+  if (!last.length) return 0;
+  const ppg = last.reduce((s, c) => s + (c === "W" ? 3 : c === "D" ? 1 : 0), 0) / last.length;
+  return (ppg - 1.4) * FORM_WEIGHT;
 }
 
-function rate(goals: number, played: number, avg: number) {
-  return (goals + SHRINK * avg) / (played + SHRINK);
+/**
+ * Ratings ajustados por rival a partir de resultados (una liga).
+ * Ajuste iterativo: ataque_i = goles marcados / goles que "debería" marcar contra esos rivales.
+ */
+export function ratingsFromResults(
+  matches: Match[],
+  level = 0,
+  now = Date.now(),
+  opts: { prior?: number; promoted?: number } = {},
+): { base: LeagueBaseline; teams: Map<number, TeamRating> } {
+  const PRIOR = opts.prior ?? PRIOR_GOALS;
+  const PROMOTED = opts.promoted ?? PROMOTED_PRIOR;
+  const games = matches
+    .filter((m) => m.status.phase === "finished" && m.goals.home !== null && m.goals.away !== null)
+    .map((m) => ({
+      h: m.home.id,
+      a: m.away.id,
+      gh: m.goals.home as number,
+      ga: m.goals.away as number,
+      w: Math.pow(0.5, Math.max(0, now / 1000 - m.timestamp) / 86400 / HALF_LIFE_DAYS),
+      t: m.timestamp,
+    }));
+  const teams = new Map<number, TeamRating>();
+  if (games.length < 10) return { base: DEFAULT_BASE, teams };
+
+  let W = 0, HG = 0, AG = 0;
+  for (const g of games) {
+    W += g.w;
+    HG += g.w * g.gh;
+    AG += g.w * g.ga;
+  }
+  const base = { homeGoals: HG / W, awayGoals: AG / W };
+
+  const ids = [...new Set(games.flatMap((g) => [g.h, g.a]))];
+  const atk = new Map(ids.map((id) => [id, 0]));
+  const def = new Map(ids.map((id) => [id, 0]));
+
+  // Recién ascendidos: aparecen mucho después que el resto (no jugaron la temporada pasada en la liga).
+  // Su punto de partida es algo peor que la media: históricamente suelen terminar en la parte baja.
+  const first = new Map<number, number>();
+  for (const g of games) for (const id of [g.h, g.a]) first.set(id, Math.min(first.get(id) ?? Infinity, g.t));
+  const t0 = Math.min(...games.map((g) => g.t));
+  const span = Math.max(...games.map((g) => g.t)) - t0;
+  const prior = new Map(ids.map((id) => [id, span > 300 * 86400 && first.get(id)! - t0 > 150 * 86400 ? PROMOTED : 0]));
+
+  for (let it = 0; it < 25; it++) {
+    const num = new Map(ids.map((id) => [id, { gf: 0, xf: 0, ga: 0, xa: 0 }]));
+    for (const g of games) {
+      const H = num.get(g.h)!, A = num.get(g.a)!;
+      // goles esperados con rating 0 propio, según el rival
+      H.gf += g.w * g.gh;
+      H.xf += g.w * base.homeGoals * Math.exp(def.get(g.a)!);
+      A.gf += g.w * g.ga;
+      A.xf += g.w * base.awayGoals * Math.exp(def.get(g.h)!);
+      H.ga += g.w * g.ga;
+      H.xa += g.w * base.awayGoals * Math.exp(atk.get(g.a)!);
+      A.ga += g.w * g.gh;
+      A.xa += g.w * base.homeGoals * Math.exp(atk.get(g.h)!);
+    }
+    for (const id of ids) {
+      const n = num.get(id)!;
+      const pr = prior.get(id)!;
+      atk.set(id, Math.log((n.gf + PRIOR * Math.exp(-pr)) / (n.xf + PRIOR)));
+      def.set(id, Math.log((n.ga + PRIOR * Math.exp(pr)) / (n.xa + PRIOR)));
+    }
+    // centrar: la media de la liga es 0
+    const ma = ids.reduce((s, id) => s + atk.get(id)!, 0) / ids.length;
+    const md = ids.reduce((s, id) => s + def.get(id)!, 0) / ids.length;
+    for (const id of ids) {
+      atk.set(id, atk.get(id)! - ma);
+      def.set(id, def.get(id)! - md);
+    }
+  }
+
+  for (const id of ids) {
+    const own = games.filter((g) => g.h === id || g.a === id).sort((x, y) => x.t - y.t);
+    const last = own
+      .slice(-5)
+      .map((g) => {
+        const gf = g.h === id ? g.gh : g.ga, ga = g.h === id ? g.ga : g.gh;
+        return gf > ga ? "W" : gf === ga ? "D" : "L";
+      })
+      .join("");
+    teams.set(id, {
+      attack: atk.get(id)!,
+      defence: def.get(id)!,
+      level,
+      played: own.reduce((s, g) => s + g.w, 0),
+      form: formFactor(last),
+      last,
+      known: true,
+    });
+  }
+  return { base, teams };
 }
 
-export function strengthFromRow(row: StandingRow | undefined, base: LeagueBaseline): TeamStrength {
-  if (!row) return { attackHome: 1, defenceHome: 1, attackAway: 1, defenceAway: 1, played: 0, form: 1 };
+/** Sin resultados: rating aproximado desde la fila de la tabla (sin ajuste por rival). */
+export function ratingFromRow(row: StandingRow | undefined, base: LeagueBaseline, level = 0): TeamRating {
+  if (!row || !row.all.played) return unknownRating(level);
+  const mu = (base.homeGoals + base.awayGoals) / 2;
+  const n = row.all.played;
   return {
-    attackHome: rate(row.home.gf, row.home.played, base.homeGoals) / base.homeGoals,
-    defenceHome: rate(row.home.ga, row.home.played, base.awayGoals) / base.awayGoals,
-    attackAway: rate(row.away.gf, row.away.played, base.awayGoals) / base.awayGoals,
-    defenceAway: rate(row.away.ga, row.away.played, base.homeGoals) / base.homeGoals,
-    played: row.all.played,
+    attack: Math.log((row.all.gf + PRIOR_GOALS) / (n * mu + PRIOR_GOALS)),
+    defence: Math.log((row.all.ga + PRIOR_GOALS) / (n * mu + PRIOR_GOALS)),
+    level,
+    played: n,
     form: formFactor(row.form),
+    last: (row.form ?? "").slice(-5),
+    known: true,
   };
 }
 
-export function expectedGoals(home: TeamStrength, away: TeamStrength, base: LeagueBaseline, neutral = false) {
-  const hb = neutral ? (base.homeGoals + base.awayGoals) / 2 : base.homeGoals;
-  const ab = neutral ? (base.homeGoals + base.awayGoals) / 2 : base.awayGoals;
+/** Compatibilidad: fuerza desde la tabla. */
+export const strengthFromRow = ratingFromRow;
+
+export function expectedGoals(home: TeamRating, away: TeamRating, base: LeagueBaseline, neutral = false) {
+  const mean = (base.homeGoals + base.awayGoals) / 2;
+  const homeAdv = neutral ? 0 : clamp(Math.log(base.homeGoals / base.awayGoals) / 2, 0.04, 0.22);
+  const lvl = home.level - away.level; // diferencia de nivel de liga, en goles (log)
+  const form = home.form - away.form;
   return {
-    home: clamp(home.attackHome * away.defenceAway * hb * home.form, 0.15, 5),
-    away: clamp(away.attackAway * home.defenceHome * ab * away.form, 0.15, 5),
+    home: clamp(mean * Math.exp(homeAdv + home.attack + away.defence + lvl + form), 0.1, 5),
+    away: clamp(mean * Math.exp(-homeAdv + away.attack + home.defence - lvl - form), 0.1, 5),
   };
 }
 
@@ -103,7 +224,15 @@ export interface Prediction {
   live: boolean;
 }
 
-export function predict(lambda: { home: number; away: number }, opts: { live?: LiveState | null; sample?: number } = {}): Prediction {
+export interface PredictOptions {
+  live?: LiveState | null;
+  /** partidos (efectivos) del equipo con menos datos */
+  sample?: number;
+  /** incertidumbre extra 0..1 (equipos sin datos, ligas distintas) */
+  uncertainty?: number;
+}
+
+export function predict(lambda: { home: number; away: number }, opts: PredictOptions = {}): Prediction {
   const live = opts.live ?? null;
   let lh = lambda.home;
   let la = lambda.away;
@@ -123,6 +252,9 @@ export function predict(lambda: { home: number; away: number }, opts: { live?: L
   // matriz de goles ADICIONALES (o totales si no es en vivo)
   const ph = Array.from({ length: MAX_GOALS + 1 }, (_, k) => poisson(k, lh));
   const pa = Array.from({ length: MAX_GOALS + 1 }, (_, k) => poisson(k, la));
+  const rho = live ? 0 : DC_RHO;
+  const tau = (i: number, j: number) =>
+    i === 0 && j === 0 ? 1 - lh * la * rho : i === 0 && j === 1 ? 1 + lh * rho : i === 1 && j === 0 ? 1 + la * rho : i === 1 && j === 1 ? 1 - rho : 1;
 
   let pHome = 0, pDraw = 0, pAway = 0, btts = 0, csH = 0, csA = 0;
   const over = { "0.5": 0, "1.5": 0, "2.5": 0, "3.5": 0, "4.5": 0 };
@@ -131,7 +263,7 @@ export function predict(lambda: { home: number; away: number }, opts: { live?: L
 
   for (let i = 0; i <= MAX_GOALS; i++) {
     for (let j = 0; j <= MAX_GOALS; j++) {
-      const p = ph[i] * pa[j];
+      const p = ph[i] * pa[j] * Math.max(0, tau(i, j));
       total += p;
       const h = baseH + i;
       const a = baseA + j;
@@ -155,11 +287,11 @@ export function predict(lambda: { home: number; away: number }, opts: { live?: L
   const probs = [n(pHome), n(pDraw), n(pAway)];
   const top = Math.max(...probs);
   const sample = opts.sample ?? 10;
-  // confianza: tamaño de muestra + qué tan claro es el favorito (en vivo, avanza con los minutos)
+  // confianza: tamaño de muestra + qué tan claro es el favorito − incertidumbre (en vivo, sube con los minutos)
   const sampleScore = Math.min(1, sample / 12);
   const clarity = clamp((top - 0.36) / 0.4, 0, 1);
   const liveBoost = live ? clamp(live.minute / 90, 0, 1) * 0.3 : 0;
-  const confidenceScore = clamp(0.45 * sampleScore + 0.55 * clarity + liveBoost, 0, 1);
+  const confidenceScore = clamp(0.45 * sampleScore + 0.55 * clarity + liveBoost - 0.35 * clamp(opts.uncertainty ?? 0, 0, 1), 0, 1);
 
   return {
     lambdaHome: baseH + lh,

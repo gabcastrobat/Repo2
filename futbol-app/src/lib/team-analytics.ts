@@ -166,12 +166,41 @@ export function ratings(agg: TeamAggregates, ctx: LeagueContext) {
 const p = (x: number) => `${Math.round(x * 100)}%`;
 const f1 = (x: number) => x.toFixed(1).replace(".", ",");
 
+const norm = (s: string) =>
+  s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\b(fc|cf|cd|sc|ac|afc|club|de|deportivo)\b/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+
+/** ¿Es el mismo equipo con nombres de fuentes distintas? ("Atlético Nacional" ≈ "Atletico Nacional"). */
+export function sameTeam(a: string, b: string) {
+  const x = norm(a), y = norm(b);
+  return !!x && !!y && (x === y || x.includes(y) || y.includes(x));
+}
+
+/** Lectura de la posición en la tabla (misma fase/grupo). */
+export function tableInsight(name: string, row: StandingRow | undefined, rows: StandingRow[]): string | null {
+  if (!row || !row.all.played) return null;
+  const group = rows.filter((r) => (r.group ?? null) === (row.group ?? null)).sort((a, b) => a.rank - b.rank);
+  const leader = group[0];
+  const second = group[1];
+  const where = row.group ? ` (${row.group})` : "";
+  if (leader && leader.team.id === row.team.id) {
+    const gap = second ? row.points - second.points : 0;
+    return `${name} es líder${where} con ${row.points} pts${second ? `, ${gap === 0 ? "igualado con" : `${gap} por encima de`} ${second.team.name}` : ""}.`;
+  }
+  if (leader) {
+    const gap = leader.points - row.points;
+    return `${name} va ${row.rank}º de ${group.length}${where} con ${row.points} pts, a ${gap} del líder (${leader.team.name}).`;
+  }
+  return null;
+}
+
 /** Fortalezas, debilidades y tendencias en lenguaje natural. */
-export function teamInsights(name: string, agg: TeamAggregates, ctx: LeagueContext) {
+export function teamInsights(name: string, agg: TeamAggregates, ctx: LeagueContext, table?: { row?: StandingRow; rows: StandingRow[] }) {
   const strengths: string[] = [];
   const weaknesses: string[] = [];
   const trends: string[] = [];
-  if (agg.played < 3) return { strengths, weaknesses, trends: [`Aún hay pocos partidos de ${name} esta temporada para sacar conclusiones.`] };
+  const pos = table ? tableInsight(name, table.row, table.rows) : null;
+  if (pos) trends.push(pos);
+  if (agg.played < 3) return { strengths, weaknesses, trends: [...trends, `Aún hay pocos partidos de ${name} esta temporada para sacar conclusiones.`] };
 
   const atk = agg.gfAvg / (ctx.avgGoalsPerTeam || 1);
   const def = agg.gaAvg / (ctx.avgGoalsPerTeam || 1);
@@ -194,6 +223,11 @@ export function teamInsights(name: string, agg: TeamAggregates, ctx: LeagueConte
     (agg.streak.result === "L" ? weaknesses : agg.streak.result === "W" ? strengths : trends).push(`Racha de ${agg.streak.count} ${word} seguidas.`);
   }
   if (agg.unbeaten >= 5) strengths.push(`${agg.unbeaten} partidos sin perder.`);
+  if (agg.form.length >= 5 && agg.played >= 8) {
+    const recentPpg = agg.form.reduce((s, r) => s + (r === "W" ? 3 : r === "D" ? 1 : 0), 0) / agg.form.length;
+    if (recentPpg - agg.ppg >= 0.7) trends.push(`En alza: ${f1(recentPpg)} pts/partido en los últimos 5, frente a ${f1(agg.ppg)} en la temporada.`);
+    if (agg.ppg - recentPpg >= 0.7) trends.push(`A la baja: ${f1(recentPpg)} pts/partido en los últimos 5, frente a ${f1(agg.ppg)} en la temporada.`);
+  }
   if (agg.firstHalfGoalsPct !== null && agg.gf >= 6) {
     if (agg.firstHalfGoalsPct >= 0.55) trends.push(`Sale fuerte: el ${p(agg.firstHalfGoalsPct)} de sus goles llega en el primer tiempo.`);
     if (agg.firstHalfGoalsPct <= 0.35) trends.push(`Equipo de segundos tiempos: el ${p(1 - agg.firstHalfGoalsPct)} de sus goles llega tras el descanso.`);

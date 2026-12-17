@@ -42,7 +42,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
 
         {demo && (
           <div className="border-b border-away/30 bg-away/10 px-4 py-2 text-center text-xs text-away lg:text-sm">
-            Modo demostración: datos simulados. Configura <code className="font-mono">API_FOOTBALL_KEY</code> para ver partidos reales.
+            Modo demostración: datos simulados. Quita <code className="font-mono">DATA_SOURCE=demo</code> para ver partidos reales.
           </div>
         )}
 

@@ -126,7 +126,7 @@ export default async function MatchPage({ params, searchParams }: { params: Para
         {tab === "estadisticas" && <Stats detail={detail} />}
         {tab === "cuotas" && <Odds odds={odds} home={match.home.name} away={match.away.name} p={analysis.prediction} />}
         {tab === "prediccion" && (
-          <PredictionPanel p={analysis.prediction} homeName={match.home.name} awayName={match.away.name} picks={picks} notes={analysis.notes} />
+          <PredictionPanel p={analysis.prediction} homeName={match.home.name} awayName={match.away.name} picks={picks} notes={analysis.notes} keys={analysis.keys} />
         )}
       </div>
     </>

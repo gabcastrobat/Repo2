@@ -306,6 +306,15 @@ export const apiFootball: FootballProvider = {
     }));
   },
 
+  leagueResults(leagueId) {
+    const league = leagueById(leagueId);
+    if (!league) return Promise.resolve([]);
+    return bySeason(currentSeason(league), (season) => cached(`af:leaguefx:${leagueId}:${season}`, TTL.standings, async () => {
+      const r = await api("/fixtures", { league: leagueId, season, timezone: TZ });
+      return r.response.map(mapFixture).filter((m: Match) => m.status.phase === "finished").sort((a: Match, b: Match) => a.timestamp - b.timestamp);
+    }));
+  },
+
   team(teamId) {
     return cached(`af:team:${teamId}`, TTL.team, async () => {
       const r = await api("/teams", { id: teamId });

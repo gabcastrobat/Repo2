@@ -10,6 +10,10 @@ export interface LeagueInfo {
   /** "calendar" = temporada por año (Colombia, Brasil, MLS…); "split" = 2026/27 (Europa). */
   calendar: "calendar" | "split";
   cup?: boolean;
+  /** Código de la liga en ESPN (p. ej. "eng.1"). */
+  espn: string;
+  /** Nivel de la liga (escala log de goles; Premier League = 0). Ver leagues.ts. */
+  level: number;
 }
 
 export interface TeamRef {
@@ -94,7 +98,7 @@ export interface StandingRow {
   team: TeamRef;
   points: number;
   goalsDiff: number;
-  form?: string | null; // "WWDLW" (más reciente primero en API-Football)
+  form?: string | null; // "WWDLW": últimos 5, en orden cronológico (el más reciente al final)
   description?: string | null;
   group?: string | null;
   all: Split;

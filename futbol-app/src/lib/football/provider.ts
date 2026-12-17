@@ -6,7 +6,7 @@ export interface TeamSearchResult extends TeamInfo {
 
 /** Contrato que cumplen tanto la API real como el modo demostración. */
 export interface FootballProvider {
-  kind: "api-football" | "demo";
+  kind: "espn" | "api-football" | "demo";
   liveMatches(): Promise<Match[]>;
   matchesByDate(date: string): Promise<Match[]>;
   matchDetail(id: number): Promise<MatchDetail | null>;
@@ -14,6 +14,8 @@ export interface FootballProvider {
   oddsByDate(date: string): Promise<MatchOdds[]>;
   standings(leagueId: number): Promise<StandingRow[]>;
   teamSeasonMatches(teamId: number, leagueId: number): Promise<Match[]>;
+  /** Partidos terminados de la liga en los últimos ~12 meses: base del modelo de predicción. */
+  leagueResults(leagueId: number): Promise<Match[]>;
   team(teamId: number): Promise<TeamInfo | null>;
   teamLeague(teamId: number): Promise<number | null>;
   searchTeams(query: string): Promise<TeamSearchResult[]>;

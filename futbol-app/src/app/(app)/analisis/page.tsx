@@ -6,7 +6,7 @@ import { IconAnalysis, IconChevron } from "@/components/icons";
 import { MatchStatus } from "@/components/match-row";
 import { TeamCrest } from "@/components/team-crest";
 import { Card, CardHeader, Chip, ChipRow, EmptyState, PageHeader, SeasonNote, cx, num, pct, withParams } from "@/components/ui";
-import { predictFromStandings } from "@/lib/analysis";
+import { predictMatch } from "@/lib/analysis";
 import { type SP, readParams } from "@/lib/data";
 import { shortDate } from "@/lib/dates";
 import { getFavorites } from "@/lib/favorites";
@@ -14,7 +14,7 @@ import { football, seasonNotice } from "@/lib/football";
 import { leagueById } from "@/lib/football/leagues";
 import type { StandingRow } from "@/lib/football/types";
 import { expectedGoals, leagueBaseline, predict, strengthFromRow } from "@/lib/predict";
-import { leagueContext, ratings, teamAggregates, teamInsights } from "@/lib/team-analytics";
+import { leagueContext, ratings, sameTeam, teamAggregates, teamInsights } from "@/lib/team-analytics";
 import { requireUser } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Análisis" };
@@ -42,21 +42,25 @@ export default async function AnalysisPage({ searchParams }: { searchParams: SP 
   );
   const data = await Promise.all(
     favs.map(async (f) => {
-      const matches = await football().teamSeasonMatches(f.teamId, f.leagueId).catch(() => []);
       const rows = standings.get(f.leagueId) ?? [];
-      const agg = teamAggregates(f.teamId, matches);
+      // Favoritos guardados con otra fuente de datos (IDs distintos): se reconectan por nombre.
+      const teamId = rows.some((r) => r.team.id === f.teamId) ? f.teamId : (rows.find((r) => sameTeam(r.team.name, f.teamName))?.team.id ?? f.teamId);
+      const matches = await football().teamSeasonMatches(teamId, f.leagueId).catch(() => []);
+      const agg = teamAggregates(teamId, matches);
       const ctx = leagueContext(rows);
+      const row = rows.find((r) => r.team.id === teamId);
       const next = agg.upcoming[0];
       return {
         fav: f,
+        teamId,
         agg,
         ctx,
         rows,
-        row: rows.find((r) => r.team.id === f.teamId),
+        row,
         rt: ratings(agg, ctx),
-        ins: teamInsights(f.teamName, agg, ctx),
+        ins: teamInsights(f.teamName, agg, ctx, { row, rows }),
         next,
-        nextPred: next && next.league.id === f.leagueId ? predictFromStandings(next, rows).prediction : null,
+        nextPred: next ? (await predictMatch(next).catch(() => null))?.prediction ?? null : null,
       };
     }),
   );
@@ -80,7 +84,7 @@ export default async function AnalysisPage({ searchParams }: { searchParams: SP 
             <Card key={d.fav.id} as="article">
               <div className="flex items-center gap-3 border-b border-line/60 p-4">
                 <TeamCrest name={d.fav.teamName} logo={d.fav.teamLogo} size={44} />
-                <Link href={`/reportes/${d.fav.teamId}?liga=${d.fav.leagueId}`} className="min-w-0 flex-1">
+                <Link href={`/reportes/${d.teamId}?liga=${d.fav.leagueId}`} className="min-w-0 flex-1">
                   <p className="truncate font-display text-xl leading-tight font-bold uppercase">{d.fav.teamName}</p>
                   <p className="truncate text-xs text-muted">
                     {leagueById(d.fav.leagueId)?.name}
@@ -126,7 +130,7 @@ export default async function AnalysisPage({ searchParams }: { searchParams: SP 
                     {d.next.home.name} vs {d.next.away.name}
                     {d.nextPred && (
                       <span className="text-muted">
-                        {" "}· {pct(d.next.home.id === d.fav.teamId ? d.nextPred.home : d.nextPred.away)} de ganar
+                        {" "}· {pct(d.next.home.id === d.teamId ? d.nextPred.home : d.nextPred.away)} de ganar
                       </span>
                     )}
                   </span>
