@@ -268,6 +268,21 @@ export interface Pick {
   priceEdge?: number;
   /** fracción de la banca sugerida (¼ de Kelly, tope 5%) */
   stake?: number;
+  /**
+   * El modelo estadístico contradice fuerte al mercado en este partido (≥ 15 pts en 1X2): su "ventaja" no es
+   * fiable (suele faltarle información: plantilla, lesiones, rotaciones), así que no cuenta como valor ni lleva stake.
+   */
+  distrust?: boolean;
+}
+
+/** Diferencia de 1X2 entre modelo y mercado a partir de la cual no se confía en la ventaja del modelo. */
+export const DISTRUST_GAP = 0.15;
+
+/** Mayor diferencia (1, X o 2) entre el modelo estadístico y el mercado sin margen; null si no se combinaron. */
+export function modelMarketGap(p: Prediction): number | null {
+  const b = p.blend;
+  if (!b) return null;
+  return Math.max(Math.abs(b.model.home - b.market.home), Math.abs(b.model.draw - b.market.draw), Math.abs(b.model.away - b.market.away));
 }
 
 /** ¼ de Kelly con push: f = (A·(c−1) − B) / ((c−1)·(A+B)). */
@@ -284,6 +299,8 @@ function kelly(s: Settle, odd: number) {
  */
 export function rankPicks(p: Prediction, odds?: MatchOdds | null, model?: Prediction | null, names: { home?: string; away?: string } = {}): Pick[] {
   const best = bestOdds(odds);
+  const gap = modelMarketGap(p);
+  const distrust = gap !== null && gap >= DISTRUST_GAP;
   const keys = new Set<SelectionKey>([...SELECTION_KEYS, ...(Object.keys(best) as SelectionKey[])]);
   return [...keys]
     .map((key): Pick => {
@@ -298,7 +315,8 @@ export function rankPicks(p: Prediction, odds?: MatchOdds | null, model?: Predic
         pick.bookmaker = b.bookmaker;
         pick.books = b.count;
         pick.edge = s.A * (b.odd - 1) - s.B;
-        pick.stake = kelly(s, b.odd);
+        pick.stake = distrust ? 0 : kelly(s, b.odd);
+        if (distrust) pick.distrust = true;
         if (model) pick.modelEdge = expectedValue(model, key, b.odd);
         const cons = b.count >= 2 ? consensusProbability(best, key) : null;
         if (cons) pick.priceEdge = cons * b.odd - 1;
@@ -314,7 +332,7 @@ export const PRICE_EDGE = 0.02;
 
 /** Selección con valor según el pronóstico: ventaja ≥ 5% y probabilidad mínima razonable. */
 export function isValue(pick: Pick) {
-  return pick.edge !== undefined && pick.edge >= VALUE_EDGE && pick.prob >= 0.3;
+  return !pick.distrust && pick.edge !== undefined && pick.edge >= VALUE_EDGE && pick.prob >= 0.3;
 }
 
 /** Mejor precio: con varias casas, una paga ≥ 2% por encima del consenso sin margen. No depende del modelo. */

@@ -260,7 +260,13 @@ export function PredictionPanel({
             </tbody>
           </table>
         </div>
-        {!values.length && <p className="border-t border-line/50 px-4 py-3 text-xs text-muted">El modelo no encuentra cuotas con ventaja clara en este partido.</p>}
+        {!values.length && (
+          <p className="border-t border-line/50 px-4 py-3 text-xs text-muted">
+            {picks.some((pk) => pk.distrust)
+              ? "El modelo y el mercado difieren demasiado en este partido: no se marcan apuestas de valor (al modelo probablemente le falta información)."
+              : "El modelo no encuentra cuotas con ventaja clara en este partido."}
+          </p>
+        )}
         <p className="border-t border-line/50 px-4 py-3 text-[11px] text-faint">
           Stake = ¼ de Kelly (tope 5% de la banca). Las señales se guardan y se miden contra el resultado y la cuota de cierre en la pestaña Rendimiento.
         </p>
