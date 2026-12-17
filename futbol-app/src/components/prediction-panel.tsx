@@ -17,6 +17,40 @@ export function headlinePick(picks: Pick[]): { pick: Pick; kind: "valor" | "tend
   return best ? { pick: best, kind: "tendencia" } : null;
 }
 
+/** De dónde sale el 1X2: estadística sola, mercado sin margen y la combinación final. */
+function BlendTable({ p, homeName, awayName }: { p: Prediction; homeName: string; awayName: string }) {
+  const b = p.blend!;
+  const rows = [
+    { label: "Estadística", v: b.model, hint: "resultados de la temporada" },
+    { label: "Mercado", v: b.market, hint: `${b.source}, sin margen` },
+    { label: "Pronóstico", v: { home: p.home, draw: p.draw, away: p.away }, hint: `${Math.round(b.weight * 100)}% mercado · ${Math.round((1 - b.weight) * 100)}% estadística`, strong: true },
+  ];
+  return (
+    <table className="w-full text-sm">
+      <thead className="text-[11px] text-faint uppercase">
+        <tr>
+          <th className="py-1 text-left font-medium">Fuente</th>
+          <th className="max-w-20 truncate px-1 py-1 text-right font-medium">{homeName}</th>
+          <th className="px-1 py-1 text-right font-medium">Empate</th>
+          <th className="max-w-20 truncate py-1 pl-1 text-right font-medium">{awayName}</th>
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-line/40">
+        {rows.map((r) => (
+          <tr key={r.label} className={cx(r.strong && "font-semibold")}>
+            <td className="py-1.5">
+              {r.label} <span className="block text-[11px] font-normal text-faint">{r.hint}</span>
+            </td>
+            <td className="px-1 py-1.5 text-right tabular-nums text-home">{pct(r.v.home)}</td>
+            <td className="px-1 py-1.5 text-right tabular-nums text-muted">{pct(r.v.draw)}</td>
+            <td className="py-1.5 pl-1 text-right tabular-nums text-away">{pct(r.v.away)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 export function PickChip({ pick, kind }: { pick: Pick; kind: "valor" | "tendencia" }) {
   return (
     <div className={cx("rounded-xl border px-3 py-2", kind === "valor" ? "border-value/50 bg-value/10" : "border-line bg-surface-2")}>
@@ -67,6 +101,7 @@ export function PredictionPanel({
         <CardHeader title={p.live ? "Probabilidades con el marcador actual" : "Probabilidad de resultado"} right={<ConfidenceBadge p={p} />} />
         <div className="space-y-4 p-4">
           <ProbBar home={p.home} draw={p.draw} away={p.away} homeName={homeName} awayName={awayName} />
+          {p.blend && <BlendTable p={p} homeName={homeName} awayName={awayName} />}
           <div className="grid grid-cols-2 gap-2">
             <div className="rounded-xl bg-surface-2 px-3 py-2.5">
               <p className="text-[11px] text-muted uppercase">{p.live ? "Goles finales proyectados" : "Goles esperados"}</p>
@@ -128,7 +163,14 @@ export function PredictionPanel({
       </div>
 
       <Card>
-        <CardHeader title="Modelo vs. casas de apuestas" hint="Ventaja = probabilidad del modelo × cuota − 1. Positiva = la cuota paga más de lo que el modelo cree justo." />
+        <CardHeader
+          title="Modelo vs. casas de apuestas"
+          hint={
+            p.blend
+              ? "Ventaja = probabilidad del pronóstico (ya combinado con el mercado) × cuota − 1. Como el mercado pesa 60%, una ventaja positiva aquí es una señal fuerte."
+              : "Ventaja = probabilidad del modelo × cuota − 1. Positiva = la cuota paga más de lo que el modelo cree justo."
+          }
+        />
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="text-left text-[11px] text-faint uppercase">

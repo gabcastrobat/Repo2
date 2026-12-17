@@ -222,6 +222,26 @@ export interface Prediction {
   confidence: "alta" | "media" | "baja";
   confidenceScore: number;
   live: boolean;
+  /** Presente si las probabilidades combinan el modelo con el mercado. */
+  blend?: {
+    /** peso del mercado (0..1) */
+    weight: number;
+    model: Outcome1x2;
+    market: Outcome1x2;
+    source: string;
+  };
+}
+
+export interface Outcome1x2 {
+  home: number;
+  draw: number;
+  away: number;
+}
+
+/** Probabilidades del mercado sin el margen de la casa. */
+export interface MarketView extends Outcome1x2 {
+  over?: { line: "1.5" | "2.5" | "3.5"; p: number };
+  source: string;
 }
 
 export interface PredictOptions {
@@ -316,6 +336,73 @@ export function predict(lambda: { home: number; away: number }, opts: PredictOpt
     confidence: confidenceScore >= 0.62 ? "alta" : confidenceScore >= 0.4 ? "media" : "baja",
     confidenceScore,
     live: !!live,
+  };
+}
+
+// ---------- combinación con el mercado ----------
+
+/** Peso del mercado: las cuotas de cierre son el mejor predictor público; el modelo aporta lo que el mercado pueda sobrerreaccionar. */
+export const MARKET_WEIGHT = 0.6;
+const LINES = ["1.5", "2.5", "3.5"] as const;
+
+/** 1X2 y over/under para unos λ (con Dixon-Coles), sin armar la predicción completa. */
+function quick(lh: number, la: number) {
+  const ph = Array.from({ length: MAX_GOALS + 1 }, (_, k) => poisson(k, lh));
+  const pa = Array.from({ length: MAX_GOALS + 1 }, (_, k) => poisson(k, la));
+  let h = 0, d = 0, a = 0, t = 0;
+  const over = { "1.5": 0, "2.5": 0, "3.5": 0 };
+  for (let i = 0; i <= MAX_GOALS; i++) {
+    for (let j = 0; j <= MAX_GOALS; j++) {
+      const tau = i === 0 && j === 0 ? 1 - lh * la * DC_RHO : i === 0 && j === 1 ? 1 + lh * DC_RHO : i === 1 && j === 0 ? 1 + la * DC_RHO : i === 1 && j === 1 ? 1 - DC_RHO : 1;
+      const p = ph[i] * pa[j] * Math.max(0, tau);
+      t += p;
+      if (i > j) h += p;
+      else if (i === j) d += p;
+      else a += p;
+      for (const l of LINES) if (i + j > Number(l)) over[l] += p;
+    }
+  }
+  return { home: h / t, draw: d / t, away: a / t, over: { "1.5": over["1.5"] / t, "2.5": over["2.5"] / t, "3.5": over["3.5"] / t } };
+}
+
+/**
+ * Combina el modelo con el mercado de forma coherente: busca los goles esperados (λ) cuyo 1X2
+ * (y total de goles, si hay cuota) coinciden con la mezcla, y recalcula todo a partir de ellos.
+ * Así goles, ambos marcan y marcadores exactos siguen siendo consistentes con el 1X2 mostrado.
+ * Solo antes del partido: en vivo las cuotas pre-partido ya no sirven.
+ */
+export function blendWithMarket(lambda: { home: number; away: number }, market: MarketView, opts: PredictOptions = {}, weight = MARKET_WEIGHT): Prediction {
+  const model = predict(lambda, opts);
+  if (opts.live) return model;
+  const mix = (m: number, k: number) => weight * k + (1 - weight) * m;
+  const target = { home: mix(model.home, market.home), draw: mix(model.draw, market.draw), away: mix(model.away, market.away) };
+  const overTarget = market.over ? { line: market.over.line, p: mix(model.over[market.over.line], market.over.p) } : null;
+  const T0 = lambda.home + lambda.away;
+
+  const loss = (T: number, s: number) => {
+    const lh = T / (1 + Math.exp(-s));
+    const q = quick(lh, T - lh);
+    let e = (q.home - target.home) ** 2 + (q.draw - target.draw) ** 2 + (q.away - target.away) ** 2;
+    e += overTarget ? (q.over[overTarget.line] - overTarget.p) ** 2 : 0.002 * Math.log(T / T0) ** 2;
+    return e;
+  };
+  // búsqueda en rejilla y luego refinamiento (total de goles T, ventaja s = ln(λh/λa))
+  let best = { T: T0, s: Math.log(lambda.home / lambda.away), e: Infinity };
+  for (let T = 1.2; T <= 5.0001; T += 0.1) for (let s = -3.5; s <= 3.5001; s += 0.1) {
+    const e = loss(T, s);
+    if (e < best.e) best = { T, s, e };
+  }
+  const c = { ...best };
+  for (let T = c.T - 0.1; T <= c.T + 0.1001; T += 0.01) for (let s = c.s - 0.1; s <= c.s + 0.1001; s += 0.01) {
+    if (T <= 0.2) continue;
+    const e = loss(T, s);
+    if (e < best.e) best = { T, s, e };
+  }
+  const lh = best.T / (1 + Math.exp(-best.s));
+  const blended = predict({ home: lh, away: best.T - lh }, { ...opts, uncertainty: (opts.uncertainty ?? 0) * 0.5 });
+  return {
+    ...blended,
+    blend: { weight, model: { home: model.home, draw: model.draw, away: model.away }, market: { home: market.home, draw: market.draw, away: market.away }, source: market.source },
   };
 }
 
