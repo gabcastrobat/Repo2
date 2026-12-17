@@ -4,7 +4,7 @@ import { logout } from "@/app/actions/auth";
 import { TeamCrest } from "@/components/team-crest";
 import { Card, CardHeader, PageHeader } from "@/components/ui";
 import { getFavorites } from "@/lib/favorites";
-import { isDemo } from "@/lib/football";
+import { SOURCE_LABEL, dataSource } from "@/lib/football";
 import { requireUser } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Mi cuenta" };
@@ -21,7 +21,7 @@ export default async function AccountPage() {
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 p-4 text-sm">
             <dt className="text-muted">Nombre</dt><dd className="font-medium">{user.name}</dd>
             <dt className="text-muted">Correo</dt><dd className="truncate">{user.email}</dd>
-            <dt className="text-muted">Datos</dt><dd>{isDemo() ? "Modo demostración (simulado)" : "API-Football (en vivo)"}</dd>
+            <dt className="text-muted">Datos</dt><dd>{SOURCE_LABEL[dataSource()]}</dd>
           </dl>
           <form action={logout} className="border-t border-line/60 p-4">
             <button className="h-11 w-full rounded-xl border border-loss/40 text-sm font-semibold text-loss hover:bg-loss/10">Cerrar sesión</button>

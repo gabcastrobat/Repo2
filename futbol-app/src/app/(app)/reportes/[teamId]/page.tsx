@@ -7,7 +7,7 @@ import { IconBack } from "@/components/icons";
 import { MatchRow } from "@/components/match-row";
 import { TeamCrest } from "@/components/team-crest";
 import { Card, CardHeader, EmptyState, Meter, Metric, SeasonNote, num, pct } from "@/components/ui";
-import { predictFromStandings } from "@/lib/analysis";
+import { predictMatch } from "@/lib/analysis";
 import { type SP, readParams } from "@/lib/data";
 import { getFavorites } from "@/lib/favorites";
 import { football, seasonNotice } from "@/lib/football";
@@ -46,10 +46,10 @@ export default async function TeamReportPage({ params, searchParams }: { params:
   const agg = teamAggregates(teamId, matches);
   const ctx = leagueContext(rows);
   const rt = ratings(agg, ctx);
-  const ins = teamInsights(team.name, agg, ctx);
   const row = rows.find((r) => r.team.id === teamId);
+  const ins = teamInsights(team.name, agg, ctx, { row, rows });
   const next = agg.upcoming[0];
-  const nextPred = next && next.league.id === leagueId ? predictFromStandings(next, rows).prediction : null;
+  const nextPred = next ? ((await predictMatch(next).catch(() => null))?.prediction ?? null) : null;
   const last10 = agg.recent.slice(0, 10).reverse();
 
   return (

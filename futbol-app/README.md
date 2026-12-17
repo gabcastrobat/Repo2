@@ -2,7 +2,7 @@
 
 App de estadísticas de fútbol **en vivo** para Europa y América: partidos, cuotas, estadísticas, reportes por equipo, análisis de tus equipos y predicciones basadas en datos. Pensada primero para celular, funciona igual en PC.
 
-**Stack:** Next.js 16 (React 19 + TypeScript) · Tailwind CSS 4 · Neon (Postgres) con Drizzle ORM · Vercel · API-Football como fuente de datos.
+**Stack:** Next.js 16 (React 19 + TypeScript) · Tailwind CSS 4 · Neon (Postgres) con Drizzle ORM · Vercel · ESPN como fuente de datos (temporada actual, sin key). API-Football opcional con plan pago.
 
 ## Pestañas
 
@@ -18,9 +18,15 @@ App de estadísticas de fútbol **en vivo** para Europa y América: partidos, cu
 
 ## Cómo predice (resumen)
 
-Modelo Poisson: fuerza de ataque y defensa de cada equipo **como local y como visitante**, relativa al promedio de su liga, con ajuste por muestra pequeña y por racha. De ahí salen los goles esperados y la probabilidad de cada marcador → 1X2, over/under, ambos marcan. En vivo proyecta solo el tiempo restante sobre el marcador actual y pondera dominio (tiros a puerta, xG, expulsiones). **Valor** = probabilidad del modelo × cuota − 1 ≥ 5%.
+1. **Rating por equipo** con los resultados de los últimos 12 meses de su liga: ataque y defensa **ajustados por el rival** (golear al último vale menos que golear al líder), más peso a lo reciente (vida media de 120 días) y encogidos hacia la media cuando hay pocos partidos. Los recién ascendidos arrancan un poco por debajo de la media.
+2. **Nivel de liga** (`level` en `src/lib/football/leagues.ts`) para cruces entre ligas: en Champions o Libertadores cada equipo usa el rating de su liga doméstica y se corrige por la diferencia de nivel (un equipo flojo de la BetPlay no le gana "al 90%" al PSG).
+3. Goles esperados = media de la liga × ataque × defensa rival × localía (medida en la propia liga) × nivel × racha (pesa poco).
+4. Poisson con corrección Dixon-Coles → 1X2, over/under, ambos marcan, marcadores. En vivo proyecta solo el tiempo restante y pondera el dominio (tiros a puerta, xG, expulsiones).
+5. **Valor** = probabilidad del modelo × cuota − 1 ≥ 5%.
 
-El código está en `src/lib/predict.ts` y `src/lib/markets.ts`, con tests en `tests/`.
+Calibración: contra 69 partidos reales con cuotas de DraftKings (12 ligas, dic-2026) el error medio en 1X2 frente al mercado es ~4 puntos. Las diferencias grandes suelen ser equipos con buena racha pero plantilla modesta (el modelo solo ve resultados, no nombres).
+
+El código está en `src/lib/predict.ts`, `src/lib/analysis.ts` y `src/lib/markets.ts`, con tests en `tests/`.
 
 > Son estimaciones estadísticas, no garantías. +18, juega con responsabilidad.
 
@@ -34,7 +40,9 @@ npm run dev                  # http://localhost:3000
 ```
 
 - Sin `DATABASE_URL` usa una base Postgres embebida (PGlite) en `./.pglite`: las cuentas funcionan sin configurar nada.
-- Sin `API_FOOTBALL_KEY` arranca en **modo demostración**: temporada simulada con equipos reales y resultados inventados (los partidos "en vivo" avanzan con el reloj).
+- Por defecto los datos vienen de **ESPN**: temporada actual, en vivo, sin key ni cuota diaria.
+- `DATA_SOURCE=demo` arranca en **modo demostración** (temporada simulada, resultados inventados).
+- `DATA_SOURCE=api-football` + `API_FOOTBALL_KEY` usa API-Football. Solo vale la pena con un **plan pago**: el gratis solo da temporadas viejas (por eso antes salía Liverpool 1º: era la tabla 2024/25).
 
 ```bash
 npm test          # tests del modelo
@@ -45,7 +53,7 @@ npm run build
 ## Desplegar (Neon + Vercel)
 
 1. **Neon**: crea un proyecto en [neon.com](https://neon.com) y copia la *connection string* (la "pooled"). Alternativa: en Vercel instala la integración de Neon desde el Marketplace, que crea la variable `DATABASE_URL` por ti.
-2. **API-Football**: crea una cuenta en [dashboard.api-football.com](https://dashboard.api-football.com) y copia tu API key.
+2. **Datos**: no hace falta nada, ESPN funciona sin key. (Opcional: API-Football con plan pago.)
 3. **Vercel**: *Add New → Project* → importa este repo y en **Root Directory** elige `futbol-app`.
 4. Variables de entorno en Vercel:
 
@@ -53,9 +61,10 @@ npm run build
 |---|---|
 | `DATABASE_URL` | connection string de Neon |
 | `AUTH_SECRET` | `openssl rand -base64 32` |
-| `API_FOOTBALL_KEY` | tu key (sin ella, la app queda en modo demo) |
+| `DATA_SOURCE` | opcional: `espn` (por defecto), `api-football` (plan pago) o `demo` |
+| `API_FOOTBALL_KEY` | solo si usas `DATA_SOURCE=api-football` |
 | `APP_TIMEZONE` | opcional, por defecto `America/Bogota` |
-| `LIVE_CACHE_SECONDS` | opcional, segundos de caché de "en vivo" (por defecto 90) |
+| `LIVE_CACHE_SECONDS` | opcional, segundos de caché de "en vivo" (por defecto 60 con ESPN, 90 con API-Football) |
 | `ODDS_MAX_PAGES` | opcional, páginas de cuotas por día (por defecto 2) |
 
 Las tablas (`users`, `favorites`, `api_cache`) se crean solas en la primera petición.
@@ -64,10 +73,11 @@ Las tablas (`users`, `favorites`, `api_cache`) se crean solas en la primera peti
 
 ## Sobre los datos y Betplay
 
-- Betplay **no ofrece una API pública**, así que las cuotas vienen de las casas que agrega API-Football. Son la referencia del mercado; la cuota exacta de Betplay puede variar unos centavos.
-- El plan gratis de API-Football da **100 peticiones al día**. Por eso todo pasa por una caché en Neon (`api_cache`): en vivo 90 s, tablas 6 h, equipos 7 días, etc. Con varios usuarios mirando partidos en vivo vas a necesitar un plan pago o subir `LIVE_CACHE_SECONDS`.
-- **Plan gratis**: solo da temporadas pasadas (hoy, 2022–2024). La app lo detecta sola: Estadísticas, Reportes y Análisis usan la última temporada permitida (con un aviso), y En vivo / Partidos / Cuotas / Predicciones muestran que el plan no incluye partidos actuales. Cada bloqueo se recuerda 6 h para no gastar la cuota. Para datos de hoy y en vivo hace falta un plan pago. Puedes fijar la temporada con `API_FOOTBALL_MAX_SEASON`.
-- Las ligas seguidas están en `src/lib/football/leagues.ts` (Premier, LaLiga, Serie A, Bundesliga, Ligue 1, Portugal, Eredivisie, Champions, Europa League, Liga BetPlay, Liga MX, Argentina, Brasileirão, MLS, Chile, Ecuador, Perú, Libertadores, Sudamericana). Agrega o quita IDs ahí.
+- **ESPN** (por defecto): tablas, calendario, marcadores en vivo, estadísticas, incidencias y cuotas de DraftKings (1X2 y total de goles) cuando las hay. Es una API pública no documentada: si algún día cambia, `DATA_SOURCE=api-football` con plan pago es la alternativa. Todo pasa por la caché en Neon (`api_cache`): en vivo 60 s, día de hoy 2 min, tablas 30 min, temporada 30 min.
+- Al pasar de API-Football a ESPN cambian los IDs de equipos. Los favoritos guardados antes se reconectan por nombre en Análisis; si alguno no aparece, vuelve a seguirlo.
+- Betplay **no ofrece una API pública**: las cuotas son referencia del mercado; la cuota exacta de Betplay puede variar.
+- Algunas ligas muestran la fase actual tal cual la publica la liga (p. ej. cuadrangulares de la BetPlay). El modelo usa igual todos los partidos del año.
+- Las ligas seguidas están en `src/lib/football/leagues.ts` (con su código ESPN y su nivel). Agrega o quita ligas ahí.
 
 ## Estructura
 
@@ -78,8 +88,9 @@ src/
   app/actions/         server actions: auth y favoritos
   components/          UI: navegación, tarjetas, gráficas, panel de predicción
   db/                  esquema Drizzle + conexión (Neon o PGlite)
-  lib/football/        proveedor real (API-Football), demo, caché, ligas
-  lib/predict.ts       modelo Poisson
+  lib/football/        proveedores (ESPN, API-Football, demo), caché, ligas
+  lib/predict.ts       ratings ajustados por rival + Poisson/Dixon-Coles
+  lib/analysis.ts      carga de ratings por liga/copa y claves del pronóstico
   lib/markets.ts       cuotas, mejor precio, valor
   lib/team-analytics.ts agregados, índices y textos de análisis
 ```

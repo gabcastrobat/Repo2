@@ -35,7 +35,21 @@ export function PickChip({ pick, kind }: { pick: Pick; kind: "valor" | "tendenci
   );
 }
 
-export function PredictionPanel({ p, homeName, awayName, picks, notes }: { p: Prediction; homeName: string; awayName: string; picks: Pick[]; notes: string[] }) {
+export function PredictionPanel({
+  p,
+  homeName,
+  awayName,
+  picks,
+  notes,
+  keys = [],
+}: {
+  p: Prediction;
+  homeName: string;
+  awayName: string;
+  picks: Pick[];
+  notes: string[];
+  keys?: string[];
+}) {
   const markets: { label: string; v: number }[] = [
     { label: "Más de 1.5 goles", v: p.over["1.5"] },
     { label: "Más de 2.5 goles", v: p.over["2.5"] },
@@ -70,6 +84,20 @@ export function PredictionPanel({ p, homeName, awayName, picks, notes }: { p: Pr
           {head && <PickChip pick={head.pick} kind={head.kind} />}
         </div>
       </Card>
+
+      {keys.length > 0 && (
+        <Card>
+          <CardHeader title="Claves del pronóstico" hint="Datos de la temporada actual que mueven las probabilidades." />
+          <ul className="space-y-2 p-4 text-sm">
+            {keys.map((k) => (
+              <li key={k} className="flex gap-2">
+                <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-accent" />
+                <span>{k}</span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
 
       <div className="grid gap-4 md:grid-cols-2">
         <Card>

@@ -334,6 +334,8 @@ export const mockProvider: FootballProvider = {
   standings: async (leagueId) => (TEAMS[leagueId] ? standingsFor(leagueId) : []),
   teamSeasonMatches: async (teamId) =>
     world().sims.filter((s) => s.match.home.id === teamId || s.match.away.id === teamId).map((s) => s.match),
+  leagueResults: async (leagueId) =>
+    world().sims.filter((s) => s.match.league.id === leagueId && s.match.status.phase === "finished").map((s) => s.match),
   team: async (teamId): Promise<TeamInfo | null> => {
     const t = teamById.get(teamId);
     return t ? { id: t.id, name: t.name, logo: null, country: leagueById(t.leagueId)?.country, venue: `Estadio de ${t.name}` } : null;
