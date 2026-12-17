@@ -47,11 +47,11 @@ export default async function MatchPage({ params, searchParams }: { params: Para
   if (!detail) notFound();
   const { match } = detail;
 
-  const [odds, analysis, favs] = await Promise.all([
+  const [odds, favs] = await Promise.all([
     match.status.phase === "finished" ? Promise.resolve(null) : football().matchOdds(match).catch(() => null),
-    predictMatch(match, detail),
     getFavorites(user.id).catch(() => []),
   ]);
+  const analysis = await predictMatch(match, detail, odds);
   const picks = rankPicks(analysis.prediction, odds);
   const favIds = new Set(favs.map((f) => f.teamId));
   const live = match.status.phase === "live";

@@ -32,7 +32,7 @@ export default async function PredictionsPage({ searchParams }: { searchParams: 
     error = e;
   }
   const oddsById = new Map(odds.map((o) => [o.fixtureId, o]));
-  const { predictions } = await predictionsFor(matches);
+  const { predictions } = await predictionsFor(matches, odds);
 
   let rows = matches.map((m) => {
     const mp = predictions.get(m.id)!;

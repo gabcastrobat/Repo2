@@ -1,5 +1,5 @@
 import type { MatchOdds } from "./football/types";
-import type { Prediction } from "./predict";
+import type { MarketView, Prediction } from "./predict";
 
 /** Selecciones canónicas: las más usadas en casas como Betplay. */
 export const SELECTIONS = {
@@ -134,4 +134,32 @@ export function rankPicks(p: Prediction, odds?: MatchOdds | null): Pick[] {
 /** Selección con valor: ventaja ≥ 5% y probabilidad mínima razonable. */
 export function isValue(pick: Pick) {
   return pick.edge !== undefined && pick.edge >= 0.05 && pick.prob >= 0.3;
+}
+
+/**
+ * Probabilidades implícitas del mercado SIN margen (normalizando 1/cuota), con la cuota promedio entre casas.
+ * null si no hay 1X2 completo, si son cuotas en vivo o si el margen es raro (datos dudosos).
+ */
+export function marketView(odds: MatchOdds | null | undefined): MarketView | null {
+  if (!odds || odds.live) return null;
+  const best = bestOdds(odds);
+  const h = best.home?.avg, d = best.draw?.avg, a = best.away?.avg;
+  if (!h || !d || !a) return null;
+  const sum = 1 / h + 1 / d + 1 / a;
+  if (sum < 1 || sum > 1.25) return null;
+  const view: MarketView = {
+    home: 1 / h / sum,
+    draw: 1 / d / sum,
+    away: 1 / a / sum,
+    source: odds.bookmakers.length === 1 ? odds.bookmakers[0].name : `${odds.bookmakers.length} casas`,
+  };
+  for (const line of ["2.5", "1.5", "3.5"] as const) {
+    const k = line.replace(".", "");
+    const o = best[`over${k}` as SelectionKey]?.avg, u = best[`under${k}` as SelectionKey]?.avg;
+    if (o && u) {
+      view.over = { line, p: 1 / o / (1 / o + 1 / u) };
+      break;
+    }
+  }
+  return view;
 }

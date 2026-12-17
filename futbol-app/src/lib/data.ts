@@ -1,7 +1,7 @@
 import { predictMatch, type MatchPrediction } from "./analysis";
 import { football } from "./football";
 import { LEAGUES, regionOfLeague } from "./football/leagues";
-import type { Match, Region, StandingRow } from "./football/types";
+import type { Match, MatchOdds, Region, StandingRow } from "./football/types";
 import { addDays, isValidDate, isoDate } from "./dates";
 
 export type SP = Promise<Record<string, string | string[] | undefined>>;
@@ -41,8 +41,9 @@ export async function standingsMap(leagueIds: number[]) {
 }
 
 /** Predicción (sin estadísticas en vivo detalladas) para una lista de partidos. */
-export async function predictionsFor(matches: Match[]) {
-  const list = await Promise.all(matches.map(async (m) => [m.id, await predictMatch(m).catch(() => null)] as const));
+export async function predictionsFor(matches: Match[], odds: MatchOdds[] = []) {
+  const byId = new Map(odds.map((o) => [o.fixtureId, o]));
+  const list = await Promise.all(matches.map(async (m) => [m.id, await predictMatch(m, null, byId.get(m.id)).catch(() => null)] as const));
   const out = new Map<number, MatchPrediction>();
   for (const [id, p] of list) if (p) out.set(id, p);
   return { predictions: out };

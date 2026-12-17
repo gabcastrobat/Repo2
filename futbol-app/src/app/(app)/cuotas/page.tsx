@@ -38,7 +38,7 @@ export default async function OddsPage({ searchParams }: { searchParams: SP }) {
   }
   const oddsById = new Map(odds.map((o) => [o.fixtureId, o]));
   const withOdds = matches.filter((m) => oddsById.has(m.id));
-  const { predictions } = await predictionsFor(withOdds);
+  const { predictions } = await predictionsFor(withOdds, odds);
 
   const byLeague = new Map<number, Match[]>();
   for (const m of withOdds) byLeague.set(m.league.id, [...(byLeague.get(m.league.id) ?? []), m]);

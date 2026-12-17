@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { expectedGoals, formFactor, leagueBaseline, poisson, predict, ratingsFromResults, strengthFromRow, unknownRating } from "../src/lib/predict.ts";
-import { bestOdds, isValue, rankPicks, selectionOf } from "../src/lib/markets.ts";
+import { blendWithMarket, expectedGoals, formFactor, leagueBaseline, poisson, predict, ratingsFromResults, strengthFromRow, unknownRating } from "../src/lib/predict.ts";
+import { bestOdds, isValue, marketView, rankPicks, selectionOf } from "../src/lib/markets.ts";
 import { teamAggregates } from "../src/lib/team-analytics.ts";
 import type { Match, MatchOdds, StandingRow } from "../src/lib/football/types.ts";
 
@@ -158,4 +158,35 @@ test("muestra pequeña: 2 goleadas no convierten a nadie en favorito al 80%", ()
 test("equipos parejos: el empate ronda 25-30%", () => {
   const p = predict({ home: 1.35, away: 1.15 });
   assert.ok(p.draw > 0.25 && p.draw < 0.32, `empate=${p.draw}`);
+});
+
+// ---------- mezcla con el mercado ----------
+
+test("mercado: quita el margen de la casa", () => {
+  const v = marketView({ fixtureId: 1, bookmakers: [{ id: 1, name: "DK", markets: [
+    { id: 1, name: "Match Winner", values: [{ label: "Home", odd: 1.5 }, { label: "Draw", odd: 4.2 }, { label: "Away", odd: 6.5 }] },
+    { id: 5, name: "Goals Over/Under", values: [{ label: "Over 2.5", odd: 1.8 }, { label: "Under 2.5", odd: 2.0 }] },
+  ] }] })!;
+  close(v.home + v.draw + v.away, 1);
+  assert.ok(v.home > 0.6 && v.home < 1 / 1.5, `home=${v.home}`);
+  assert.equal(v.over?.line, "2.5");
+  close(v.over!.p, (1 / 1.8) / (1 / 1.8 + 1 / 2.0));
+  assert.equal(marketView({ fixtureId: 1, live: true, bookmakers: [] }), null);
+});
+
+test("mezcla: 1X2 entre modelo y mercado, y todo coherente", () => {
+  const market = { home: 0.76, draw: 0.15, away: 0.09, over: { line: "2.5" as const, p: 0.6 }, source: "DK" };
+  const p = blendWithMarket({ home: 1.4, away: 1.2 }, market);
+  const b = p.blend!;
+  const target = 0.6 * market.home + 0.4 * b.model.home;
+  assert.ok(Math.abs(p.home - target) < 0.02, `home=${p.home} objetivo=${target}`);
+  close(p.home + p.draw + p.away, 1);
+  assert.ok(p.home > b.model.home && p.home < market.home);
+  assert.ok(p.lambdaHome > p.lambdaAway, "los goles esperados siguen al favorito");
+});
+
+test("mezcla: en vivo no se usan cuotas pre-partido", () => {
+  const p = blendWithMarket({ home: 1.3, away: 1.3 }, { home: 0.8, draw: 0.1, away: 0.1, source: "DK" }, { live: { home: 0, away: 1, minute: 70 } });
+  assert.equal(p.blend, undefined);
+  assert.ok(p.away > 0.6);
 });
