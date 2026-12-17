@@ -1,0 +1,237 @@
+{
+ "_nota": "Recortes reales de ESPN (summary de Brentford-Newcastle y un partido de la BetPlay en juego, dic-2026).",
+ "draftkings": {
+  "provider": {
+   "id": "100",
+   "name": "DraftKings",
+   "priority": 1
+  },
+  "details": "BRE -105",
+  "overUnder": 2.5,
+  "spread": -0.5,
+  "overOdds": -165.0,
+  "underOdds": 130.0,
+  "awayTeamOdds": {
+   "favorite": false,
+   "underdog": true,
+   "moneyLine": 260,
+   "spreadOdds": -120.0,
+   "favoriteAtOpen": false
+  },
+  "homeTeamOdds": {
+   "favorite": true,
+   "underdog": false,
+   "moneyLine": -105,
+   "spreadOdds": -115.0,
+   "favoriteAtOpen": true
+  },
+  "drawOdds": {
+   "moneyLine": 285.0
+  },
+  "moneyline": {
+   "displayName": "Moneyline",
+   "shortDisplayName": "ML",
+   "home": {
+    "close": {
+     "odds": "-105"
+    },
+    "open": {
+     "odds": "-130"
+    }
+   },
+   "away": {
+    "close": {
+     "odds": "+260"
+    },
+    "open": {
+     "odds": "+295"
+    }
+   },
+   "draw": {
+    "close": {
+     "odds": "+285"
+    },
+    "open": {
+     "odds": "+310"
+    }
+   }
+  },
+  "pointSpread": {
+   "displayName": "Spread",
+   "shortDisplayName": "Spread",
+   "home": {
+    "close": {
+     "line": "-0.5",
+     "odds": "-115"
+    },
+    "open": {
+     "line": "-0.5",
+     "odds": "-145"
+    }
+   },
+   "away": {
+    "close": {
+     "line": "+0.5",
+     "odds": "-120"
+    },
+    "open": {
+     "line": "+0.5",
+     "odds": "-105"
+    }
+   }
+  },
+  "total": {
+   "displayName": "Total",
+   "shortDisplayName": "Total",
+   "over": {
+    "close": {
+     "line": "o2.5",
+     "odds": "-165"
+    },
+    "open": {
+     "line": "o3.5",
+     "odds": "+115"
+    }
+   },
+   "under": {
+    "close": {
+     "line": "u2.5",
+     "odds": "+130"
+    },
+    "open": {
+     "line": "u3.5",
+     "odds": "-160"
+    }
+   }
+  }
+ },
+ "bet365": {
+  "provider": {
+   "id": "2000",
+   "name": "Bet 365",
+   "priority": 0
+  },
+  "awayTeamOdds": {
+   "odds": {
+    "summary": "11/4",
+    "value": 3.75,
+    "handicap": 0.0
+   }
+  },
+  "homeTeamOdds": {
+   "odds": {
+    "summary": "10/11",
+    "value": 1.909,
+    "handicap": 0.0
+   }
+  },
+  "drawOdds": {
+   "summary": "14/5",
+   "value": 3.8,
+   "handicap": 0.0
+  },
+  "bettingOdds": {
+   "teamOdds": {
+    "preMatchFullTimeResultDraw": {
+     "value": "14/5"
+    },
+    "preMatchFullTimeResultAway": {
+     "value": "11/4"
+    },
+    "preMatchDoubleChanceDrawOrAway": {
+     "value": "5/6"
+    },
+    "preMatchDoubleChanceHomeOrAway": {
+     "value": "1/4"
+    },
+    "preMatchOverUnderHandicap": {
+     "value": "3"
+    },
+    "preMatchFullTimeResultHome": {
+     "value": "10/11"
+    },
+    "preMatchGoalLineUnder": {
+     "value": "17/20"
+    },
+    "preMatchGoalLineOver": {
+     "value": "1/1"
+    },
+    "preMatchDoubleChanceHomeOrDraw": {
+     "value": "1/4"
+    }
+   }
+  }
+ },
+ "live": {
+  "provider": {
+   "id": "100",
+   "name": "DraftKings"
+  },
+  "overUnder": 2.5,
+  "moneyline": {
+   "home": {
+    "open": {
+     "odds": "+130"
+    },
+    "close": {
+     "odds": "+125"
+    },
+    "current": {
+     "odds": "OFF"
+    }
+   },
+   "draw": {
+    "open": {
+     "odds": "+210"
+    },
+    "close": {
+     "odds": "+215"
+    },
+    "current": {
+     "odds": "OFF"
+    }
+   },
+   "away": {
+    "open": {
+     "odds": "+230"
+    },
+    "close": {
+     "odds": "+215"
+    },
+    "current": {
+     "odds": "OFF"
+    }
+   }
+  },
+  "total": {
+   "over": {
+    "open": {
+     "line": "o2.5",
+     "odds": "+100"
+    },
+    "close": {
+     "line": "o2.5",
+     "odds": "-115"
+    },
+    "current": {
+     "line": "OFF",
+     "odds": "OFF"
+    }
+   },
+   "under": {
+    "open": {
+     "line": "u2.5",
+     "odds": "-120"
+    },
+    "close": {
+     "line": "u2.5",
+     "odds": "-105"
+    },
+    "current": {
+     "line": "OFF",
+     "odds": "OFF"
+    }
+   }
+  }
+ }
+}

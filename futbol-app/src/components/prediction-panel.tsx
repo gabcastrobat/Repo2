@@ -1,5 +1,5 @@
 import { CONFIDENCE_TONE } from "@/lib/labels";
-import { type Pick, isValue } from "@/lib/markets";
+import { type Pick, type SelectionKey, isPriceValue, isValue, modelProbability } from "@/lib/markets";
 import type { Prediction } from "@/lib/predict";
 import { ProbBar } from "./charts";
 import { Badge, Card, CardHeader, Meter, cx, num, pct } from "./ui";
@@ -8,14 +8,20 @@ export function ConfidenceBadge({ p }: { p: Prediction }) {
   return <Badge tone={CONFIDENCE_TONE[p.confidence]}>Confianza {p.confidence}</Badge>;
 }
 
-/** Selección sugerida: la de valor si existe; si no, la más probable entre mercados útiles. */
-export function headlinePick(picks: Pick[]): { pick: Pick; kind: "valor" | "tendencia" } | null {
+export type PickKind = "valor" | "precio" | "tendencia";
+
+/** Selección sugerida: la de valor si existe; si no, un mejor precio entre casas; si no, la más probable entre mercados útiles. */
+export function headlinePick(picks: Pick[]): { pick: Pick; kind: PickKind } | null {
   const value = picks.find(isValue);
   if (value) return { pick: value, kind: "valor" };
-  const useful = picks.filter((p) => p.prob >= 0.55 && p.prob <= 0.88 && !["over15", "under35", "12"].includes(p.key));
+  const price = [...picks].filter(isPriceValue).sort((a, b) => (b.priceEdge ?? 0) - (a.priceEdge ?? 0))[0];
+  if (price) return { pick: price, kind: "precio" };
+  const useful = picks.filter((p) => p.prob >= 0.55 && p.prob <= 0.88 && !["over15", "under35", "12"].includes(p.key) && !p.key.includes(":"));
   const best = useful.sort((a, b) => b.prob - a.prob)[0];
   return best ? { pick: best, kind: "tendencia" } : null;
 }
+
+const KIND_TITLE: Record<PickKind, string> = { valor: "Posible valor", precio: "Mejor precio entre casas", tendencia: "Tendencia del modelo" };
 
 /** De dónde sale el 1X2: estadística sola, mercado sin margen y la combinación final. */
 function BlendTable({ p, homeName, awayName }: { p: Prediction; homeName: string; awayName: string }) {
@@ -51,21 +57,54 @@ function BlendTable({ p, homeName, awayName }: { p: Prediction; homeName: string
   );
 }
 
-export function PickChip({ pick, kind }: { pick: Pick; kind: "valor" | "tendencia" }) {
+export function PickChip({ pick, kind }: { pick: Pick; kind: PickKind }) {
+  const hot = kind !== "tendencia";
   return (
-    <div className={cx("rounded-xl border px-3 py-2", kind === "valor" ? "border-value/50 bg-value/10" : "border-line bg-surface-2")}>
-      <p className={cx("text-[10px] font-semibold tracking-wide uppercase", kind === "valor" ? "text-value" : "text-muted")}>
-        {kind === "valor" ? "Posible valor" : "Tendencia del modelo"}
-      </p>
+    <div className={cx("rounded-xl border px-3 py-2", hot ? "border-value/50 bg-value/10" : "border-line bg-surface-2")}>
+      <p className={cx("text-[10px] font-semibold tracking-wide uppercase", hot ? "text-value" : "text-muted")}>{KIND_TITLE[kind]}</p>
       <p className="text-sm font-semibold">
         {pick.market}: {pick.label}
       </p>
       <p className="text-xs text-muted">
-        Modelo {pct(pick.prob)} · cuota justa {num(pick.fairOdd, 2)}
-        {pick.odd ? ` · mercado ${num(pick.odd, 2)}` : ""}
-        {pick.edge !== undefined && kind === "valor" ? ` · ventaja ${pct(pick.edge, 1)}` : ""}
+        Pronóstico {pct(pick.prob)} · cuota justa {num(pick.fairOdd, 2)}
+        {pick.odd ? ` · mercado ${num(pick.odd, 2)}${pick.bookmaker ? ` (${pick.bookmaker})` : ""}` : ""}
+        {kind === "valor" && pick.edge !== undefined ? ` · ventaja ${pct(pick.edge, 1)}` : ""}
+        {kind === "precio" && pick.priceEdge !== undefined ? ` · ${pct(pick.priceEdge, 1)} sobre el consenso de ${pick.books} casas` : ""}
+        {hot && pick.stake ? ` · stake ¼ Kelly ${pct(pick.stake, 1)} de la banca` : ""}
       </p>
     </div>
+  );
+}
+
+/** Cuotas justas del modelo para hándicap asiático (incluye líneas con devolución y de cuarto). */
+function HandicapCard({ p, homeName, awayName }: { p: Prediction; homeName: string; awayName: string }) {
+  const lines = [-1.5, -1, -0.75, -0.5, -0.25, 0, 0.25, 0.5, 1];
+  const fair = (k: SelectionKey) => 1 / Math.max(modelProbability(p, k), 0.001);
+  const fmt = (l: number) => (l > 0 ? `+${l}` : String(l));
+  return (
+    <Card>
+      <CardHeader title="Hándicap asiático · cuota justa" hint="Lo que debería pagar cada línea según el pronóstico. Si tu casa paga más, hay valor." />
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="text-[11px] text-faint uppercase">
+            <tr>
+              <th className="px-4 py-2 text-left font-medium">Línea</th>
+              <th className="max-w-24 truncate px-2 py-2 text-right font-medium">{homeName}</th>
+              <th className="max-w-24 truncate px-4 py-2 text-right font-medium">{awayName}</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line/40">
+            {lines.map((l) => (
+              <tr key={l}>
+                <td className="px-4 py-1.5 text-muted tabular-nums">{fmt(l)} / {fmt(-l)}</td>
+                <td className="px-2 py-1.5 text-right tabular-nums">{num(fair(`ah:${l}:home`), 2)}</td>
+                <td className="px-4 py-1.5 text-right tabular-nums">{num(fair(`ah:${-l}:away`), 2)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Card>
   );
 }
 
@@ -84,16 +123,20 @@ export function PredictionPanel({
   notes: string[];
   keys?: string[];
 }) {
+  const teamGoals = (side: "home" | "away", n: number) => p.scores.reduce((s, x) => s + (x[side] >= n ? x.p : 0), 0);
   const markets: { label: string; v: number }[] = [
     { label: "Más de 1.5 goles", v: p.over["1.5"] },
     { label: "Más de 2.5 goles", v: p.over["2.5"] },
     { label: "Más de 3.5 goles", v: p.over["3.5"] },
     { label: "Ambos marcan", v: p.btts },
+    { label: `${homeName} marca 2 o más`, v: teamGoals("home", 2) },
+    { label: `${awayName} marca 2 o más`, v: teamGoals("away", 2) },
     { label: `${homeName} no recibe gol`, v: p.homeCleanSheet },
     { label: `${awayName} no recibe gol`, v: p.awayCleanSheet },
   ];
   const head = headlinePick(picks);
-  const values = picks.filter(isValue);
+  const values = picks.filter((pk) => isValue(pk) || isPriceValue(pk));
+  const withModel = picks.some((pk) => pk.modelProb !== undefined) && !!p.blend;
 
   return (
     <div className="space-y-4">
@@ -167,7 +210,7 @@ export function PredictionPanel({
           title="Modelo vs. casas de apuestas"
           hint={
             p.blend
-              ? "Ventaja = probabilidad del pronóstico (ya combinado con el mercado) × cuota − 1. Como el mercado pesa 60%, una ventaja positiva aquí es una señal fuerte."
+              ? "Ventaja = pronóstico (60% mercado + 40% estadística) × cuota − 1. «Solo modelo» = la estadística sin el mercado: si solo ella ve valor, suele ser algo que los resultados no muestran. «Precio» = la mejor casa frente al consenso sin margen."
               : "Ventaja = probabilidad del modelo × cuota − 1. Positiva = la cuota paga más de lo que el modelo cree justo."
           }
         />
@@ -176,19 +219,27 @@ export function PredictionPanel({
             <thead className="text-left text-[11px] text-faint uppercase">
               <tr>
                 <th className="px-4 py-2 font-medium">Selección</th>
-                <th className="px-2 py-2 text-right font-medium">Modelo</th>
+                <th className="px-2 py-2 text-right font-medium">Pronóst.</th>
+                {withModel && <th className="hidden px-2 py-2 text-right font-medium md:table-cell">Solo modelo</th>}
                 <th className="hidden px-2 py-2 text-right font-medium sm:table-cell">Cuota justa</th>
                 <th className="px-2 py-2 text-right font-medium">Mejor cuota</th>
-                <th className="px-4 py-2 text-right font-medium">Ventaja</th>
+                <th className="px-2 py-2 text-right font-medium">Ventaja</th>
+                <th className="hidden px-4 py-2 text-right font-medium sm:table-cell">Precio</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line/50">
               {picks.map((pk) => (
-                <tr key={pk.key} className={cx(isValue(pk) && "bg-value/5")}>
+                <tr key={pk.key} className={cx((isValue(pk) || isPriceValue(pk)) && "bg-value/5")}>
                   <td className="px-4 py-2">
                     <span className="text-muted">{pk.market}:</span> <span className="font-medium">{pk.label}</span>
                   </td>
                   <td className="px-2 py-2 text-right tabular-nums">{pct(pk.prob)}</td>
+                  {withModel && (
+                    <td className="hidden px-2 py-2 text-right text-muted tabular-nums md:table-cell" title="Ventaja del modelo estadístico solo">
+                      {pk.modelProb !== undefined ? pct(pk.modelProb) : "–"}
+                      {pk.modelEdge !== undefined && <span className={cx("block text-[10px]", pk.modelEdge > 0 ? "text-value" : "text-faint")}>{pk.modelEdge > 0 ? "+" : ""}{pct(pk.modelEdge, 1)}</span>}
+                    </td>
+                  )}
                   <td className="hidden px-2 py-2 text-right tabular-nums sm:table-cell">{num(pk.fairOdd, 2)}</td>
                   <td className="px-2 py-2 text-right tabular-nums">
                     {pk.odd ? (
@@ -197,8 +248,12 @@ export function PredictionPanel({
                       <span className="text-faint">–</span>
                     )}
                   </td>
-                  <td className={cx("px-4 py-2 text-right font-semibold tabular-nums", pk.edge === undefined ? "text-faint" : pk.edge > 0 ? (isValue(pk) ? "text-value" : "text-text") : "text-loss")}>
+                  <td className={cx("px-2 py-2 text-right font-semibold tabular-nums", pk.edge === undefined ? "text-faint" : pk.edge > 0 ? (isValue(pk) ? "text-value" : "text-text") : "text-loss")}>
                     {pk.edge === undefined ? "–" : `${pk.edge > 0 ? "+" : ""}${pct(pk.edge, 1)}`}
+                    {isValue(pk) && pk.stake ? <span className="block text-[10px] font-normal text-muted">stake {pct(pk.stake, 1)}</span> : null}
+                  </td>
+                  <td className={cx("hidden px-4 py-2 text-right tabular-nums sm:table-cell", isPriceValue(pk) ? "font-semibold text-value" : "text-faint")} title={pk.books ? `${pk.books} casas` : undefined}>
+                    {pk.priceEdge === undefined ? "–" : `${pk.priceEdge > 0 ? "+" : ""}${pct(pk.priceEdge, 1)}`}
                   </td>
                 </tr>
               ))}
@@ -206,7 +261,12 @@ export function PredictionPanel({
           </table>
         </div>
         {!values.length && <p className="border-t border-line/50 px-4 py-3 text-xs text-muted">El modelo no encuentra cuotas con ventaja clara en este partido.</p>}
+        <p className="border-t border-line/50 px-4 py-3 text-[11px] text-faint">
+          Stake = ¼ de Kelly (tope 5% de la banca). Las señales se guardan y se miden contra el resultado y la cuota de cierre en la pestaña Rendimiento.
+        </p>
       </Card>
+
+      {!p.live && <HandicapCard p={p} homeName={homeName} awayName={awayName} />}
 
       {notes.length > 0 && (
         <ul className="space-y-1 text-xs text-faint">

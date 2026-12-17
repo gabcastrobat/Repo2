@@ -32,6 +32,8 @@ export interface Match {
   away: TeamRef;
   goals: { home: number | null; away: number | null };
   halftime?: { home: number | null; away: number | null };
+  /** Marcador a los 90' cuando hubo prórroga (los mercados 1X2 y de goles se pagan a 90'). */
+  regular?: { home: number; away: number } | null;
   venue?: string | null;
   referee?: string | null;
 }
@@ -58,11 +60,15 @@ export interface MatchDetail {
   match: Match;
   stats: StatRow[];
   events: MatchEvent[];
+  /** Cuotas de cierre (las últimas antes del inicio), en partidos en vivo o terminados. */
+  closingOdds?: MatchOdds | null;
 }
 
 export interface OddValue {
-  label: string; // "Home", "Over 2.5", "Yes"...
+  label: string; // "Home", "Over 2.5", "Yes", "Home -0.5"...
   odd: number;
+  /** cuota de apertura, si la fuente la da (sirve para ver cómo se movió el mercado) */
+  open?: number | null;
 }
 
 export interface OddsMarket {

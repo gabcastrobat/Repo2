@@ -30,6 +30,28 @@ const DDL = [
      data jsonb NOT NULL,
      expires_at timestamptz NOT NULL
    )`,
+  `CREATE TABLE IF NOT EXISTS predictions (
+     fixture_id integer PRIMARY KEY,
+     league_id integer NOT NULL,
+     kickoff timestamptz NOT NULL,
+     home text NOT NULL,
+     away text NOT NULL,
+     probs jsonb NOT NULL,
+     picks jsonb NOT NULL,
+     first_seen_at timestamptz NOT NULL DEFAULT now(),
+     updated_at timestamptz NOT NULL DEFAULT now(),
+     result_home integer,
+     result_away integer,
+     status text,
+     closing jsonb,
+     settled_at timestamptz
+   )`,
+  `CREATE INDEX IF NOT EXISTS predictions_pending ON predictions (settled_at, kickoff)`,
+  `CREATE TABLE IF NOT EXISTS login_attempts (
+     key text PRIMARY KEY,
+     count integer NOT NULL,
+     reset_at timestamptz NOT NULL
+   )`,
 ];
 
 const globalForDb = globalThis as unknown as { __tribunaDb?: Promise<Db> };

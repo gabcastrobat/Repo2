@@ -10,7 +10,7 @@ import { dayLabel } from "@/lib/dates";
 import { type SP, dateOptions, dateParam, filterRegion, predictionsFor, readParams, regionParam } from "@/lib/data";
 import { football } from "@/lib/football";
 import type { Match, MatchOdds } from "@/lib/football/types";
-import { isValue, rankPicks } from "@/lib/markets";
+import { isPriceValue, isValue, rankPicks } from "@/lib/markets";
 
 export const metadata: Metadata = { title: "Predicciones" };
 
@@ -32,13 +32,15 @@ export default async function PredictionsPage({ searchParams }: { searchParams: 
     error = e;
   }
   const oddsById = new Map(odds.map((o) => [o.fixtureId, o]));
-  const { predictions } = await predictionsFor(matches, odds);
+  const { predictions } = await predictionsFor(matches, odds, { track: true });
 
-  let rows = matches.map((m) => {
-    const mp = predictions.get(m.id)!;
-    const picks = rankPicks(mp.prediction, oddsById.get(m.id));
-    return { m, p: mp.prediction, picks, head: headlinePick(picks), value: picks.some(isValue) };
-  });
+  let rows = matches
+    .filter((m) => predictions.has(m.id))
+    .map((m) => {
+      const mp = predictions.get(m.id)!;
+      const picks = rankPicks(mp.prediction, oddsById.get(m.id), mp.model, { home: m.home.name, away: m.away.name });
+      return { m, p: mp.prediction, picks, head: headlinePick(picks), value: picks.some((pk) => isValue(pk) || isPriceValue(pk)) };
+    });
   const total = rows.length;
   const valueCount = rows.filter((r) => r.value).length;
   const highCount = rows.filter((r) => r.p.confidence === "alta").length;
@@ -123,7 +125,8 @@ export default async function PredictionsPage({ searchParams }: { searchParams: 
         al último vale menos que golear al líder. Con pocos partidos el rating se acerca a la media, los recién ascendidos arrancan un poco por debajo y, en copas,
         se compara el nivel de cada liga. Con eso salen los goles esperados y, con Poisson (corrección Dixon-Coles), la probabilidad de cada marcador. En vivo se
         proyecta solo el tiempo restante y se pondera el dominio (tiros a puerta, xG, expulsiones). Hay <b>valor</b> cuando la cuota paga más de lo que el modelo
-        considera justo. Ningún modelo garantiza resultados.
+        considera justo, y <b>mejor precio</b> cuando una casa paga por encima del consenso sin margen de las demás. Cada señal se guarda y se mide en{" "}
+        <Link href="/rendimiento" className="text-accent">Rendimiento</Link>. Ningún modelo garantiza resultados.
       </Card>
     </>
   );

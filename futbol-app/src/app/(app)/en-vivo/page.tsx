@@ -4,14 +4,15 @@ import { AutoRefresh } from "@/components/client";
 import { IconLive } from "@/components/icons";
 import { LeagueBlock, groupByLeague } from "@/components/match-row";
 import { Chip, ChipRow, EmptyState, ErrorNote, PageHeader, cx, pct } from "@/components/ui";
-import { LEAGUE_ORDER, type SP, filterRegion, predictionsFor, readParams, regionParam } from "@/lib/data";
+import { LEAGUE_ORDER, type SP, detailsFor, filterRegion, predictionsFor, readParams, regionParam } from "@/lib/data";
 import { football } from "@/lib/football";
 import { leagueById } from "@/lib/football/leagues";
 import type { Match } from "@/lib/football/types";
 
 export const metadata: Metadata = { title: "En vivo" };
 
-const REFRESH = Number(process.env.LIVE_CACHE_SECONDS ?? 90);
+// mismo valor por defecto que la caché de ESPN: refrescar más seguido que la caché no trae nada nuevo
+const REFRESH = Number(process.env.LIVE_CACHE_SECONDS ?? 60);
 
 export default async function LivePage({ searchParams }: { searchParams: SP }) {
   const params = await readParams(searchParams);
@@ -24,7 +25,9 @@ export default async function LivePage({ searchParams }: { searchParams: SP }) {
   } catch (e) {
     error = e;
   }
-  const { predictions } = await predictionsFor(matches);
+  // con las estadísticas de cada partido (tiros a puerta, rojas) la probabilidad en vivo es más fiel
+  const details = await detailsFor(matches);
+  const { predictions } = await predictionsFor(matches, [], { details });
   const groups = groupByLeague(matches, LEAGUE_ORDER);
 
   return (

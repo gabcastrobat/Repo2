@@ -3,6 +3,7 @@ import { isoDate } from "../dates";
 import { cached } from "./cache";
 import { LEAGUES, currentSeason, domesticLeagues, leagueById, leagueBySlug } from "./leagues";
 import { type FootballProvider, ProviderError, type TeamSearchResult, phaseOf } from "./provider";
+import { mapOdds } from "./espn-odds";
 import type { LeagueInfo, Match, MatchDetail, MatchEvent, MatchOdds, Split, StandingRow, StatRow, TeamInfo } from "./types";
 
 /**
@@ -22,6 +23,7 @@ const TTL = {
   day: 15 * 60,
   past: 6 * 60 * 60,
   detailLive: LIVE_TTL,
+  detailUpcoming: 10 * 60,
   detail: 6 * 60 * 60,
   standings: 30 * 60,
   yearCurrent: 30 * 60,
@@ -100,6 +102,10 @@ function mapEvent(e: any, league: LeagueInfo | undefined, leagueName?: string): 
   const started = status.phase === "live" || status.phase === "finished";
   const score = (x: any) => (started ? (num(x.score) ?? 0) : null);
   const half = (x: any) => num(x.linescores?.[0]);
+  // Con prórroga, ESPN da los goles por periodo: los dos primeros son los 90'.
+  const reg = (x: any) => (x.linescores?.length >= 2 ? (num(x.linescores[0]) ?? 0) + (num(x.linescores[1]) ?? 0) : null);
+  const extra = status.short === "AET" || status.short === "PEN" || status.short === "ET" || status.short === "BT" || status.short === "P";
+  const rh = extra ? reg(home) : null, ra = extra ? reg(away) : null;
   const date = c.date ?? e.date;
   const round = c.altGameNote ?? c.notes?.[0]?.headline ?? null;
   return {
@@ -119,39 +125,10 @@ function mapEvent(e: any, league: LeagueInfo | undefined, leagueName?: string): 
     away: { id: Number(away.team.id), name: away.team.displayName ?? away.team.name, logo: logoOf(away.team) },
     goals: { home: score(home), away: score(away) },
     halftime: started && half(home) !== null && half(away) !== null ? { home: half(home), away: half(away) } : undefined,
+    regular: rh !== null && ra !== null ? { home: rh, away: ra } : null,
     venue: c.venue?.fullName ?? null,
     referee: null,
   };
-}
-
-/** Cuota americana (+295 / -105) → decimal. */
-function decimal(american: any): number | null {
-  const n = Number.parseFloat(String(american ?? "").replace(/[^\d.+-]/g, ""));
-  if (!Number.isFinite(n) || n === 0) return null;
-  const d = n > 0 ? 1 + n / 100 : 1 + 100 / Math.abs(n);
-  return Math.round(d * 100) / 100;
-}
-
-function mapOdds(fixtureId: number, raw: any[] | undefined, live: boolean): MatchOdds | null {
-  const o = raw?.find((x) => x?.moneyline || x?.homeTeamOdds) ?? null;
-  if (!o) return null;
-  const pick = (side: any) => side?.close?.odds ?? side?.current?.odds ?? side?.open?.odds;
-  const home = decimal(pick(o.moneyline?.home) ?? o.homeTeamOdds?.moneyLine);
-  const draw = decimal(pick(o.moneyline?.draw) ?? o.drawOdds?.moneyLine);
-  const away = decimal(pick(o.moneyline?.away) ?? o.awayTeamOdds?.moneyLine);
-  const markets: MatchOdds["bookmakers"][number]["markets"] = [];
-  if (home && draw && away) {
-    markets.push({ id: 1, name: "Match Winner", values: [{ label: "Home", odd: home }, { label: "Draw", odd: draw }, { label: "Away", odd: away }] });
-  }
-  const over = o.total?.over?.close ?? o.total?.over?.open;
-  const under = o.total?.under?.close ?? o.total?.under?.open;
-  const line = Number.parseFloat(String(over?.line ?? "").replace(/^[ou]/i, "")) || o.overUnder;
-  const ov = decimal(over?.odds ?? o.overOdds), un = decimal(under?.odds ?? o.underOdds);
-  if (line && ov && un) {
-    markets.push({ id: 5, name: "Goals Over/Under", values: [{ label: `Over ${line}`, odd: ov }, { label: `Under ${line}`, odd: un }] });
-  }
-  if (!markets.length) return null;
-  return { fixtureId, live, updatedAt: null, bookmakers: [{ id: Number(o.provider?.id ?? 100), name: o.provider?.displayName ?? o.provider?.name ?? "DraftKings", markets }] };
 }
 
 // Estadísticas de ESPN → nombres que ya usa la app (los de API-Football).
@@ -225,6 +202,21 @@ function mapKeyEvents(list: any[] | undefined, homeId: number): MatchEvent[] {
 
 const compact = (date: string) => date.replaceAll("-", "");
 
+/** map asíncrono con un máximo de llamadas simultáneas (no saturar a ESPN). */
+async function mapLimit<T, R>(items: T[], limit: number, fn: (x: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let i = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (i < items.length) {
+        const k = i++;
+        out[k] = await fn(items[k]);
+      }
+    }),
+  );
+  return out;
+}
+
 // ---------- consultas con caché ----------
 
 type DayBoard = { matches: Match[]; odds: MatchOdds[] };
@@ -246,7 +238,7 @@ function boardOf(d: any, league: LeagueInfo): DayBoard {
     const m = mapEvent(e, league);
     if (!m) continue;
     matches.push(m);
-    const o = m.status.phase === "finished" ? null : mapOdds(m.id, e.competitions?.[0]?.odds, m.status.phase === "live");
+    const o = m.status.phase === "upcoming" ? mapOdds(m.id, e.competitions?.[0]?.odds, "pre") : m.status.phase === "live" ? mapOdds(m.id, e.competitions?.[0]?.odds, "live") : null;
     if (o) odds.push(o);
   }
   return { matches, odds };
@@ -390,12 +382,15 @@ export const espn: FootballProvider = {
       if (!match) return null;
       match.venue = d.gameInfo?.venue?.fullName ?? match.venue;
       match.referee = d.gameInfo?.officials?.[0]?.displayName ?? null;
-      const odds = match.status.phase === "finished" ? null : mapOdds(match.id, d.pickcenter ?? d.odds, match.status.phase === "live");
-      return { match, stats: mapStats(d.boxscore, match.home.id), events: mapKeyEvents(d.keyEvents, match.home.id), odds };
+      // `odds` trae todas las casas (DraftKings + Bet365); `pickcenter` solo la principal.
+      const raw = d.odds?.length ? d.odds : d.pickcenter;
+      const phase = match.status.phase;
+      const odds = phase === "upcoming" ? mapOdds(match.id, raw, "pre") : phase === "live" ? mapOdds(match.id, raw, "live") : null;
+      const closingOdds = phase === "live" || phase === "finished" ? mapOdds(match.id, raw, "closing") : null;
+      return { match, stats: mapStats(d.boxscore, match.home.id), events: mapKeyEvents(d.keyEvents, match.home.id), odds, closingOdds };
     };
-    const d = await cached(`espn:fx:${id}`, TTL.detailLive, load);
-    if (d && d.match.status.phase === "finished") return cached(`espn:fx:done:${id}`, TTL.detail, async () => d);
-    return d;
+    // Vence según el estado: en vivo rápido; por jugar unos minutos (las cuotas se mueven); terminado, horas.
+    return cached(`espn:fx2:${id}`, (d) => (!d ? TTL.detailLive : d.match.status.phase === "finished" ? TTL.detail : d.match.status.phase === "live" ? TTL.detailLive : TTL.detailUpcoming), load);
   },
 
   async matchOdds(match) {
@@ -405,7 +400,14 @@ export const espn: FootballProvider = {
 
   async oddsByDate(date) {
     const boards = await Promise.all(LEAGUES.map((l) => leagueDay(l, date).catch(() => ({ matches: [], odds: [] }) as DayBoard)));
-    return boards.flatMap((b) => b.odds);
+    const base = boards.flatMap((b) => b.odds);
+    // El scoreboard solo trae DraftKings: para los partidos por jugar se completa con el summary (DraftKings + Bet365).
+    const upcoming = new Set(boards.flatMap((b) => b.matches).filter((m) => m.status.phase === "upcoming").map((m) => m.id));
+    return mapLimit(base, 6, async (o) => {
+      if (!upcoming.has(o.fixtureId)) return o;
+      const d = (await espn.matchDetail(o.fixtureId).catch(() => null)) as (MatchDetail & { odds?: MatchOdds | null }) | null;
+      return d?.odds && d.odds.bookmakers.length >= o.bookmakers.length ? d.odds : o;
+    });
   },
 
   standings,
