@@ -422,22 +422,34 @@ export const MARKET_WEIGHT = 0.6;
  * 1X2 y probabilidad del Más de una línea de goles para unos λ (con Dixon-Coles), sin armar la predicción completa.
  * Líneas enteras y de cuarto: probabilidad "justa" sin contar la devolución (ganar / (ganar + perder)).
  */
+// Vectores reutilizados: quick() se llama ~900 veces por partido al combinar con el mercado.
+const PH = new Float64Array(MAX_GOALS + 1);
+const PA = new Float64Array(MAX_GOALS + 1);
+
+function poissonInto(out: Float64Array, lambda: number) {
+  out[0] = Math.exp(-lambda);
+  for (let k = 1; k < out.length; k++) out[k] = (out[k - 1] * lambda) / k;
+}
+
 function quick(lh: number, la: number, rho = DC_RHO, line = 2.5) {
-  const ph = Array.from({ length: MAX_GOALS + 1 }, (_, k) => poisson(k, lh));
-  const pa = Array.from({ length: MAX_GOALS + 1 }, (_, k) => poisson(k, la));
-  const parts = Math.abs((line * 4) % 2) === 1 ? [line - 0.25, line + 0.25] : [line];
+  poissonInto(PH, lh);
+  poissonInto(PA, la);
+  // líneas de cuarto (2.25, 2.75) se reparten entre las dos líneas vecinas
+  const quarter = Math.abs((line * 4) % 2) === 1;
+  const l1 = quarter ? line - 0.25 : line, l2 = quarter ? line + 0.25 : line;
   let h = 0, d = 0, a = 0, t = 0, win = 0, lose = 0;
   for (let i = 0; i <= MAX_GOALS; i++) {
     for (let j = 0; j <= MAX_GOALS; j++) {
-      const p = ph[i] * pa[j] * Math.max(0, tau(i, j, lh, la, rho));
+      const p = PH[i] * PA[j] * (i > 1 || j > 1 ? 1 : Math.max(0, tau(i, j, lh, la, rho)));
       t += p;
       if (i > j) h += p;
       else if (i === j) d += p;
       else a += p;
-      for (const l of parts) {
-        if (i + j > l + 1e-9) win += p / parts.length;
-        else if (i + j < l - 1e-9) lose += p / parts.length;
-      }
+      const g = i + j;
+      if (g > l1 + 1e-9) win += p / 2;
+      else if (g < l1 - 1e-9) lose += p / 2;
+      if (g > l2 + 1e-9) win += p / 2;
+      else if (g < l2 - 1e-9) lose += p / 2;
     }
   }
   return { home: h / t, draw: d / t, away: a / t, over: win + lose > 0 ? win / (win + lose) : 0 };
@@ -471,20 +483,24 @@ export function blendWithMarket(
     e += overTarget ? (q.over - overTarget.p) ** 2 : 0.002 * Math.log(T / T0) ** 2;
     return e;
   };
-  // búsqueda en rejilla y luego refinamiento (total de goles T, ventaja s = ln(λh/λa))
+  // búsqueda en rejilla gruesa y dos refinamientos (total de goles T, ventaja s = ln(λh/λa)): ~900 evaluaciones
   let best = { T: T0, s: Math.log(lambda.home / lambda.away), e: Infinity };
-  for (let T = 1.2; T <= 5.0001; T += 0.1) for (let s = -3.5; s <= 3.5001; s += 0.1) {
-    const e = loss(T, s);
-    if (e < best.e) best = { T, s, e };
-  }
-  const c = { ...best };
-  for (let T = c.T - 0.1; T <= c.T + 0.1001; T += 0.01) for (let s = c.s - 0.1; s <= c.s + 0.1001; s += 0.01) {
-    if (T <= 0.2) continue;
-    const e = loss(T, s);
-    if (e < best.e) best = { T, s, e };
-  }
+  const scan = (T1: number, T2: number, s1: number, s2: number, step: number) => {
+    for (let T = Math.max(0.3, T1); T <= T2 + 1e-9; T += step) {
+      for (let s = s1; s <= s2 + 1e-9; s += step) {
+        const e = loss(T, s);
+        if (e < best.e) best = { T, s, e };
+      }
+    }
+  };
+  scan(1.2, 5.0, -3.6, 3.6, 0.2);
+  scan(best.T - 0.2, best.T + 0.2, best.s - 0.2, best.s + 0.2, 0.05);
+  scan(best.T - 0.05, best.T + 0.05, best.s - 0.05, best.s + 0.05, 0.01);
   const lh = best.T / (1 + Math.exp(-best.s));
-  const blended = predict({ home: lh, away: best.T - lh }, { ...opts, uncertainty: (opts.uncertainty ?? 0) * 0.5 });
+  // El mercado reduce la incertidumbre, salvo que contradiga fuerte a la estadística: ahí alguien sabe algo que el otro no.
+  const gap = Math.max(Math.abs(model.home - market.home), Math.abs(model.draw - market.draw), Math.abs(model.away - market.away));
+  const clash = clamp((gap - 0.08) * 4, 0, 0.8);
+  const blended = predict({ home: lh, away: best.T - lh }, { ...opts, uncertainty: (opts.uncertainty ?? 0) * 0.5 + clash });
   return {
     ...blended,
     blend: { weight, model: { home: model.home, draw: model.draw, away: model.away }, market: { home: market.home, draw: market.draw, away: market.away }, source: market.source },
